@@ -11,23 +11,19 @@ Buttons::Buttons() {
 }
 
 void Buttons::begin() {
-    // JTAG должен быть уже отключён в setup() до вызова этой функции!
+    // Кнопки: при нажатии подают +3.3V через общий резистор 1кОм
+    // В покое: LOW (подтяжка к GND), при нажатии: HIGH
     
     for (int i = 0; i < BTN_COUNT; i++) {
-        // INPUT_PULLDOWN — внутренняя подтяжка к GND (~40 кОм)
-        // В покое пин = LOW, при нажатии (подача +3.3V через резистор 1кОм) = HIGH
         pinMode(btn[i].pin, INPUT_PULLDOWN);
         
-        btn[i].currentState = LOW;  // В покое — LOW
+        btn[i].currentState = LOW;
         btn[i].lastState = LOW;
         btn[i].eventConsumed = true;
         btn[i].pressTime = 0;
         btn[i].lastRepeatTime = 0;
         btn[i].event = BTN_EVENT_NONE;
     }
-    
-    // Отдельно для PA15 (датчик вибрации) — та же логика
-    pinMode(PIN_VIBRO, INPUT_PULLDOWN);
 }
 
 void Buttons::update() {
@@ -36,7 +32,6 @@ void Buttons::update() {
     for (int i = 0; i < BTN_COUNT; i++) {
         bool raw = digitalRead(btn[i].pin);
         
-        // Дебаунс
         if (raw != btn[i].lastState) {
             btn[i].pressTime = now;
         }
@@ -46,7 +41,7 @@ void Buttons::update() {
                 btn[i].currentState = raw;
                 
                 if (raw == HIGH) {
-                    // Нажата (подача +3.3V через резистор)
+                    // Нажата (+3.3V через резистор)
                     btn[i].pressTime = now;
                     btn[i].eventConsumed = false;
                 } else {
@@ -57,8 +52,7 @@ void Buttons::update() {
                 }
             }
             
-            // Долгое нажатие и автоповтор
-            if (btn[i].currentState == HIGH) {  // Изменено с LOW на HIGH
+            if (btn[i].currentState == HIGH) {
                 uint32_t held = now - btn[i].pressTime;
                 
                 if (held > 1000 && !btn[i].eventConsumed) {
@@ -87,5 +81,5 @@ ButtonEvent_t Buttons::getEvent(ButtonId_t id) {
 
 bool Buttons::isPressed(ButtonId_t id) {
     if (id >= BTN_COUNT) return false;
-    return btn[id].currentState == HIGH;  // Изменено с LOW на HIGH
+    return btn[id].currentState == HIGH;
 }
