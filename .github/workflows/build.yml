@@ -1,53 +1,53 @@
-name: Build firmware
+name: Build ZT-N1 Firmware
 
 on:
   push:
-    branches: [main, master]
-    tags: ['v*']
+    branches: [ main, master ]
   pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi make
-
-      - name: Fetch CMSIS
-        run: |
-          mkdir -p third_party
-          git clone --depth 1 https://github.com/STMicroelectronics/cmsis_device_f1 third_party/cmsis_device_f1
-          git clone --depth 1 --branch 5.9.0 https://github.com/ARM-software/CMSIS_5 third_party/CMSIS_5
-          ls third_party/CMSIS_5/CMSIS/Core/Include/core_cm3.h
-          ls third_party/cmsis_device_f1/Source/Templates/gcc/startup_stm32f103xb.s
-
-      - name: Build
-        run: make -j$(nproc)
-
-      - name: Size
-        run: arm-none-eabi-size build/zt-n1.elf
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zt-n1-firmware
-          path: |
-            build/zt-n1.elf
-            build/zt-n1.bin
-            build/zt-n1.hex
-            build/zt-n1.map
-
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            build/zt-n1.bin
-            build/zt-n1.hex
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Cache PlatformIO
+      uses: actions/cache@v4
+      with:
+        path: ~/.platformio
+        key: ${{ runner.os }}-pio-${{ hashFiles('**/platformio.ini') }}
+        restore-keys: |
+          ${{ runner.os }}-pio-
+          
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        
+    - name: Install PlatformIO Core
+      run: pip install --upgrade platformio
+      
+    - name: Build firmware
+      run: pio run -e zt_n1
+      
+    - name: Upload firmware artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: zt-n1-firmware
+        path: |
+          .pio/build/zt_n1/firmware.bin
+          .pio/build/zt_n1/firmware.hex
+          .pio/build/zt_n1/firmware.elf
+        retention-days: 30
+        
+    - name: Create release (on tag)
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          .pio/build/zt_n1/firmware.bin
+          .pio/build/zt_n1/firmware.hex
