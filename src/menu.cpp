@@ -274,13 +274,13 @@ void Menu::drawMainScreen() {
     u8.setFont(u8g2_font_4x6_tr);
     if (!showExtra) {
         snprintf(buf, sizeof(buf), "%d%%", (int)(heater.getPower() / 10));
-        u8.drawStr(0, 16, buf);
+        u8.drawStr(0, 20, buf);  // Вторая строка (y=20 для 128x32)
         
         snprintf(buf, sizeof(buf), "%.1fV", voltage);
-        u8.drawStr(30, 16, buf);
+        u8.drawStr(30, 20, buf);
     } else {
         snprintf(buf, sizeof(buf), "SET:%d", targetTemp);
-        u8.drawStr(0, 16, buf);
+        u8.drawStr(0, 20, buf);
     }
 }
 
@@ -300,11 +300,11 @@ void Menu::drawSettingsMenu() {
     
     char buf[20];
     snprintf(buf, sizeof(buf), "%s%s", prev == menuCursor ? ">" : " ", items[prev]);
-    u8.drawStr(0, 16, buf);
+    u8.drawStr(0, 20, buf);  // Вторая строка
     
     if (next != prev && next < 6) {
         snprintf(buf, sizeof(buf), "%s%s", next == menuCursor ? ">" : " ", items[next]);
-        u8.drawStr(48, 16, buf);
+        u8.drawStr(48, 20, buf);
     }
 }
 
@@ -317,7 +317,7 @@ void Menu::drawSetTempScreen() {
     
     u8.setFont(u8g2_font_9x15_tr);
     snprintf(buf, sizeof(buf), "%3d", editTemp);
-    u8.drawStr(20, 16, buf);
+    u8.drawStr(20, 20, buf);  // Вторая строка
 }
 
 void Menu::drawSleepCfgScreen() {
@@ -333,17 +333,17 @@ void Menu::drawSleepCfgScreen() {
         case 0:
             snprintf(buf, sizeof(buf), "%sSleep T:%3dC", c0, editSleepTemp);
             u8.drawStr(0, 7, buf);
-            u8.drawStr(0, 16, "UP/DN to change");
+            u8.drawStr(0, 20, "UP/DN to change");
             break;
         case 1:
             snprintf(buf, sizeof(buf), "%sSleep t:%3ds", c1, editSleepTimeout);
             u8.drawStr(0, 7, buf);
-            u8.drawStr(0, 16, "UP/DN to change");
+            u8.drawStr(0, 20, "UP/DN to change");
             break;
         case 2:
             snprintf(buf, sizeof(buf), "%sOff t: %3ds", c2, editOffTimeout);
             u8.drawStr(0, 7, buf);
-            u8.drawStr(0, 16, "UP/DN to change");
+            u8.drawStr(0, 20, "UP/DN to change");
             break;
     }
 }
@@ -357,12 +357,12 @@ void Menu::drawCalibrationScreen() {
         snprintf(buf, sizeof(buf), "CAL P%d", calPointIndex + 1);
         u8.drawStr(0, 7, buf);
         snprintf(buf, sizeof(buf), "%3d C", editCalTemp);
-        u8.drawStr(20, 16, buf);
+        u8.drawStr(20, 20, buf);  // Вторая строка
     } else {
         u8.drawStr(0, 7, "CALIBRATION");
         const char* c = (calPointIndex == 0) ? ">" : " ";
         snprintf(buf, sizeof(buf), "%sP1:%3d", c, settings.data.calTemp[0]);
-        u8.drawStr(0, 16, buf);
+        u8.drawStr(0, 20, buf);  // Вторая строка
     }
 }
 
@@ -370,5 +370,5 @@ void Menu::drawAboutScreen() {
     auto& u8 = display.getU8g2();
     u8.setFont(u8g2_font_5x7_tr);
     u8.drawStr(0, 7, "ZT-N1 v" FW_VERSION);
-    u8.drawStr(0, 16, FW_DATE);
+    u8.drawStr(0, 20, FW_DATE);  // Вторая строка
 }
