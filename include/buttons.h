@@ -3,9 +3,9 @@
 
 typedef enum {
     BTN_EVENT_NONE = 0,
-    BTN_EVENT_PRESS,        // Короткое нажатие
-    BTN_EVENT_LONG_PRESS,   // Долгое нажатие (>1 сек)
-    BTN_EVENT_REPEAT        // Автоповтор
+    BTN_EVENT_PRESS,
+    BTN_EVENT_LONG_PRESS,
+    BTN_EVENT_REPEAT
 } ButtonEvent_t;
 
 typedef enum {
