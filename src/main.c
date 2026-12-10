@@ -27,8 +27,8 @@
 
 /* Display: SSD1306-compatible. Variants: 128x32 (off 0), 128x64 (off 0), 72x40 (off 28) */
 #define OLED_ADDR         0x78
-#define OLED_W            128
-#define OLED_H            32
+#define OLED_W            96
+#define OLED_H            16
 #define OLED_COL_OFFSET   0
 #define OLED_FLIP         1      /* 1: A1+C8, 0: A0+C0 (rotate 180 deg) */
 
