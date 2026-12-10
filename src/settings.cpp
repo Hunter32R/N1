@@ -12,9 +12,7 @@ Settings::Settings() {
 }
 
 void Settings::begin() {
-    // STM32duino EEPROM emulation: 4 байта на "ячейку"
-    // Нам нужно ~40 байт = 10 ячеек
-    EEPROM.begin(64);
+    // В STM32duino EEPROM.begin() не нужен — emulation работает сразу
     load();
 }
 
@@ -36,7 +34,6 @@ void Settings::resetToDefaults() {
 }
 
 void Settings::load() {
-    // Читаем magic
     uint32_t magic = 0;
     EEPROM.get(SETTINGS_ADDR, magic);
     
@@ -46,10 +43,8 @@ void Settings::load() {
         return;
     }
     
-    // Читаем всю структуру
     EEPROM.get(SETTINGS_ADDR, data);
     
-    // Проверяем CRC
     uint32_t crc = calcCRC32(&data);
     if (crc != data.crc32) {
         resetToDefaults();
@@ -60,18 +55,17 @@ void Settings::load() {
 void Settings::save() {
     data.crc32 = calcCRC32(&data);
     EEPROM.put(SETTINGS_ADDR, data);
-    EEPROM.commit();
+    // В STM32duino commit() не нужен — запись синхронная
 }
 
 bool Settings::isMagicValid() const {
     return data.magic == SETTINGS_MAGIC;
 }
 
-// Простой CRC32
 uint32_t Settings::calcCRC32(const Settings_t* s) {
     uint32_t crc = 0xFFFFFFFF;
     const uint8_t* ptr = (const uint8_t*)s;
-    size_t len = sizeof(Settings_t) - sizeof(uint32_t); // без поля crc32
+    size_t len = sizeof(Settings_t) - sizeof(uint32_t);
     
     for (size_t i = 0; i < len; i++) {
         crc ^= ptr[i];
