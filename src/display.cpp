@@ -10,6 +10,12 @@ Display::Display()
 
 void Display::begin() {
     u8g2.begin();
+    
+    // Настраиваем дисплей на область 96x16
+    // Смещение колонок: (128 - 96) / 2 = 16
+    u8g2.setDisplayHeight(16);
+    u8g2.setCo(16);  // Column offset
+    
     u8g2.setFont(u8g2_font_5x7_tr);
     setBrightness(200);
 }
