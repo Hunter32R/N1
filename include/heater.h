@@ -5,7 +5,7 @@ class Heater {
 public:
     Heater();
     void begin();
-    void setPower(uint16_t duty);   // 0..999
+    void setPower(uint16_t duty);
     void off();
     uint16_t getPower() const { return currentDuty; }
     
