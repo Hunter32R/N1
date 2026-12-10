@@ -17,8 +17,6 @@ public:
     DisplayU8G2& getU8g2() { return u8g2; }
 
 private:
-    void configWindow();  // SSD1312: окно 96x16 внутри GRAM 128x32
-
     DisplayU8G2 u8g2;
 };
 

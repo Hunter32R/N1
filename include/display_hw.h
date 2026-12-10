@@ -27,9 +27,13 @@ typedef U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C DisplayU8G2;
 #define DISP_VISIBLE_H       16   // видимая область по Y (2 страницы)
 
 // Смещение видимой области внутри GRAM.
-// Замена несуществующего setCo(16): применяется командами 0x15/0x75 в begin().
+// NFP1312-33A: панель 96x16 подключена к первым 96 колонкам и первым
+// двум страницам GRAM (GRAM шире панели, остаток — невидимые "мёртвые"
+// колонки справа). Поэтому смещение колонок = 0. Именно ненулевой
+// сдвиг (раньше было 16) и был причиной артефактов на одной половине
+// и пустой второй половины экрана.
 #ifndef DISP_COL_OFFSET
-#define DISP_COL_OFFSET   ((DISP_RAM_WIDTH - DISP_VISIBLE_W) / 2)  // = 16
+#define DISP_COL_OFFSET   0
 #endif
 #ifndef DISP_PAGE_OFFSET
 #define DISP_PAGE_OFFSET    0     // стартовая страница (y = page*8)
@@ -37,6 +41,9 @@ typedef U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C DisplayU8G2;
 
 // Число страниц буфера, реально отображаемых на матрице
 #define DISP_BUF_TILES_Y    (DISP_VISIBLE_H / 8)          // = 2
+
+// Видимая ширина в тайлах (байтовых колонках): 96 px / 8 = 12
+#define DISP_VISIBLE_TILES_X (DISP_VISIBLE_W / 8)         // = 12
 
 // Базовые линии двух строк текста (шрифт 5x7 / 4x6)
 #define DISP_LINE1_BASELINE  7
