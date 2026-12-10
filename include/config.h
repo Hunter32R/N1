@@ -1,7 +1,6 @@
 #pragma once
 
-// === Версия прошивки ===
-#define FW_VERSION      "1.0.0"
+#define FW_VERSION      "1.1.0"
 #define FW_DATE         __DATE__
 
 // === PID регулятор ===
@@ -17,13 +16,12 @@
 #define TEMP_DEFAULT    320
 #define TEMP_STEP       5
 
-// === Режимы сна и выключения ===
-#define SLEEP_TEMP_DEFAULT      150     // Температура в режиме сна
-#define SLEEP_TIMEOUT_DEFAULT   300     // Секунд до сна (5 мин)
-#define OFF_TIMEOUT_DEFAULT     600     // Секунд до выключения (10 мин)
+// === Режимы сна ===
+#define SLEEP_TEMP_DEFAULT      150
+#define SLEEP_TIMEOUT_DEFAULT   300
+#define OFF_TIMEOUT_DEFAULT     600
 
 // === Калибровка (3 точки: ADC -> температура) ===
-// Значения по умолчанию — требуют калибровки через меню!
 #define CAL_POINT1_ADC  100
 #define CAL_POINT1_TEMP 100
 #define CAL_POINT2_ADC  400
@@ -32,15 +30,15 @@
 #define CAL_POINT3_TEMP 400
 
 // === Тайминги ===
-#define HEATER_PWM_FREQ     15000       // 15 kHz (не слышно)
-#define CONTROL_LOOP_MS     50          // Период цикла PID (20 Hz)
-#define TEMP_READ_MS        250         // Чтение температуры
+#define HEATER_PWM_FREQ     15000
+#define CONTROL_LOOP_MS     50
+#define TEMP_READ_MS        250
 #define DEBOUNCE_MS         30
-#define BUTTON_REPEAT_MS    150         // Автоповтор при удержании
+#define BUTTON_REPEAT_MS    150
 
 // === Дисплей ===
-#define DISPLAY_WIDTH   128
-#define DISPLAY_HEIGHT  32
+#define DISPLAY_WIDTH   96
+#define DISPLAY_HEIGHT  16
 #define DISPLAY_I2C_ADDR 0x3C
 
 // === Зуммер ===
