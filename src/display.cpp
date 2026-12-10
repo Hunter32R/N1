@@ -35,12 +35,26 @@ Display::Display()
            PIN_I2C_SDA,
            U8X8_PIN_NONE) {}
 
+void Display::applyOrientation() {
+    // Панель NFP1312-33A на ZT-N1 смонтирована зеркально относительно
+    // стандартной инициализации UNIVISION-драйвера (0xA1 + 0xC8):
+    // картинка выходила вверх ногами и справа налево. Инвертируем обе оси.
+    // Команды шлём напрямую в обход flip0/flip1-последовательностей
+    // драйвера, чтобы они не были перезаписаны при последующих вызовах.
+    u8x8_t* u8x8 = u8g2.getU8x8();
+    u8x8_cad_StartTransfer(u8x8);
+    u8x8_cad_SendCmd(u8x8, DISP_SEG_REMAP_CMD);  // сегменты: обратный порядок
+    u8x8_cad_SendCmd(u8x8, DISP_COM_SCAN_CMD);   // COM: прямой порядок сканирования
+    u8x8_cad_EndTransfer(u8x8);
+}
+
 void Display::begin() {
     u8g2.setBusClock(400000);
 
-    // begin() инициализирует контроллер SSD1312 (page addressing,
-    // remap off, start line 0) и оставляет его выключенным.
+    // begin() инициализирует контроллер SSD1312 и оставляет его выключенным.
     u8g2.begin();
+
+    applyOrientation();
 
     u8g2.setFont(u8g2_font_5x7_tr);
     setBrightness(200);

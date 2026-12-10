@@ -39,6 +39,19 @@ typedef U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C DisplayU8G2;
 #define DISP_PAGE_OFFSET    0     // стартовая страница (y = page*8)
 #endif
 
+// Ориентация панели NFP1312-33A на плате ZT-N1:
+//   0xA0/0xA1 — сегменты (колонки), 0xC0/0xC8 — COM (строки).
+// Панель физически смонтирована "вверх ногами" относительно стандартной
+// инициализации UNIVISION-драйвера (0xA1 + 0xC8), поэтому инвертируем
+// обе оси (это эквивалентно повороту на 180°): текст читается слева
+// направо и не перевёрнут.
+#ifndef DISP_SEG_REMAP_CMD
+#define DISP_SEG_REMAP_CMD  0x0a0
+#endif
+#ifndef DISP_COM_SCAN_CMD
+#define DISP_COM_SCAN_CMD   0x0c0
+#endif
+
 // Число страниц буфера, реально отображаемых на матрице
 #define DISP_BUF_TILES_Y    (DISP_VISIBLE_H / 8)          // = 2
 

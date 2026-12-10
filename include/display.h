@@ -10,6 +10,9 @@ public:
     void clear();
     void update();
 
+    // Ориентация панели (сегменты/COM) — применяется после init драйвера
+    void applyOrientation();
+
     // Реальные размеры видимой области экрана (96x16)
     uint8_t getWidth() const { return DISP_VISIBLE_W; }
     uint8_t getHeight() const { return DISP_VISIBLE_H; }
