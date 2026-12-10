@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include <U8g2lib.h>
+#include "display_hw.h"
 
 class Display {
 public:
@@ -9,11 +9,17 @@ public:
     void setBrightness(uint8_t b);
     void clear();
     void update();
-    
-    U8G2_SSD1316_128X32_1_SW_I2C& getU8g2() { return u8g2; }
-    
+
+    // Реальные размеры видимой области экрана (96x16)
+    uint8_t getWidth() const { return DISP_VISIBLE_W; }
+    uint8_t getHeight() const { return DISP_VISIBLE_H; }
+
+    DisplayU8G2& getU8g2() { return u8g2; }
+
 private:
-    U8G2_SSD1316_128X32_1_SW_I2C u8g2;
+    void configWindow();  // SSD1312: окно 96x16 внутри GRAM 128x32
+
+    DisplayU8G2 u8g2;
 };
 
 extern Display display;

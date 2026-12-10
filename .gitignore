@@ -1,0 +1,14 @@
+.pio/
+build/
+dist/
+*.o
+*.obj
+*.a
+*.elf
+*.bin
+*.hex
+*.map
+*.dblite
+*.sconsign*
+*.checksum
+*.log
