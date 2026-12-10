@@ -47,7 +47,6 @@ private:
     bool sleeping;
     bool heatingOn;
     
-    // Временные значения для редактирования
     int16_t editTemp;
     int16_t editSleepTemp;
     uint16_t editSleepTimeout;
