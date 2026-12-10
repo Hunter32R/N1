@@ -1,7 +1,7 @@
 TARGET     = zt-n1
 BUILD      = build
 CMSIS_DEV  = third_party/cmsis_device_f1
-CMSIS_CORE = third_party/cmsis_core
+CMSIS_CORE = third_party/CMSIS_5/CMSIS/Core
 
 CC      = arm-none-eabi-gcc
 OBJCOPY = arm-none-eabi-objcopy
