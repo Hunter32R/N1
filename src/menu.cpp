@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "config.h"
 #include "pins.h"
+#include "heater.h"
 
 Menu menu;
 
@@ -68,32 +69,32 @@ void Menu::handleButtons() {
             if (en == BTN_EVENT_PRESS) {
                 beep();
                 switch (menuCursor) {
-                    case 0: // Температура
+                    case 0:
                         currentScreen = SCREEN_SET_TEMP;
                         editTemp = targetTemp;
                         break;
-                    case 1: // Сон
+                    case 1:
                         currentScreen = SCREEN_SLEEP_CFG;
                         editSleepTemp = settings.data.sleepTemp;
                         editSleepTimeout = settings.data.sleepTimeout;
                         editOffTimeout = settings.data.offTimeout;
                         menuCursor = 0;
                         break;
-                    case 2: // Калибровка
+                    case 2:
                         currentScreen = SCREEN_CALIBRATION;
                         calPointIndex = 0;
                         break;
-                    case 3: // Яркость
+                    case 3:
                         settings.data.brightness += 50;
                         if (settings.data.brightness > 255) settings.data.brightness = 50;
                         display.setBrightness(settings.data.brightness);
                         settings.save();
                         break;
-                    case 4: // Зуммер
+                    case 4:
                         settings.data.buzzerEnabled = !settings.data.buzzerEnabled;
                         settings.save();
                         break;
-                    case 5: // Сброс
+                    case 5:
                         settings.resetToDefaults();
                         settings.save();
                         targetTemp = settings.data.targetTemp;
@@ -241,7 +242,6 @@ void Menu::draw() {
 void Menu::drawMainScreen() {
     auto& u8 = display.getU8g2();
     
-    // Верхняя строка (y=7): текущая температура
     u8.setFont(u8g2_font_9x15_tr);
     char buf[16];
     if (currentTemp < 0) {
@@ -251,27 +251,19 @@ void Menu::drawMainScreen() {
     }
     u8.drawStr(0, 13, buf);
     
-    // Целевая температура поменьше справа
     u8.setFont(u8g2_font_5x7_tr);
     snprintf(buf, sizeof(buf), "/%d", targetTemp);
     u8.drawStr(32, 13, buf);
     
-    // Индикатор нагрева
     if (heatingOn && (millis() / 250) % 2) {
         u8.drawFrame(58, 4, 7, 9);
         u8.drawBox(60, 6, 3, 5);
     }
     
-    // Индикатор сна
     if (sleeping) {
         u8.drawStr(70, 13, "SLP");
     }
     
-    // Нижняя строка (y=16 не влезет — используем ту же строку, но правее)
-    // Для 16-строчного экрана нижнюю строку рисуем в той же области,
-    // но можно сделать двухстраничную анимацию. Пока просто компактно:
-    // Показываем мощность и напряжение в одной строке с температурой — 
-    // чередуем каждые 2 секунды.
     static uint32_t lastSwitch = 0;
     static bool showExtra = false;
     if (millis() - lastSwitch > 2000) {
@@ -279,16 +271,14 @@ void Menu::drawMainScreen() {
         lastSwitch = millis();
     }
     
+    u8.setFont(u8g2_font_4x6_tr);
     if (!showExtra) {
-        // Режим 1: мощность и напряжение внизу
-        u8.setFont(u8g2_font_4x6_tr);
         snprintf(buf, sizeof(buf), "%d%%", (int)(heater.getPower() / 10));
-        u8.drawStr(0, 16, buf);  // 16 = вторая строка для 4x6 шрифта
+        u8.drawStr(0, 16, buf);
         
         snprintf(buf, sizeof(buf), "%.1fV", voltage);
         u8.drawStr(30, 16, buf);
     } else {
-        u8.setFont(u8g2_font_4x6_tr);
         snprintf(buf, sizeof(buf), "SET:%d", targetTemp);
         u8.drawStr(0, 16, buf);
     }
@@ -303,10 +293,8 @@ void Menu::drawSettingsMenu() {
         "Bright", "Buzzer", "Reset"
     };
     
-    // Заголовок
     u8.drawStr(0, 7, "SETTINGS");
     
-    // Показываем 2 пункта вокруг курсора
     int prev = menuCursor > 0 ? menuCursor - 1 : 0;
     int next = menuCursor;
     
@@ -329,7 +317,7 @@ void Menu::drawSetTempScreen() {
     
     u8.setFont(u8g2_font_9x15_tr);
     snprintf(buf, sizeof(buf), "%3d", editTemp);
-    u8.drawStr(20, 16, buf);  // на второй строке крупно
+    u8.drawStr(20, 16, buf);
 }
 
 void Menu::drawSleepCfgScreen() {
@@ -341,7 +329,6 @@ void Menu::drawSleepCfgScreen() {
     const char* c1 = (menuCursor == 1) ? ">" : " ";
     const char* c2 = (menuCursor == 2) ? ">" : " ";
     
-    // Показываем только текущий редактируемый параметр
     switch (menuCursor) {
         case 0:
             snprintf(buf, sizeof(buf), "%sSleep T:%3dC", c0, editSleepTemp);
