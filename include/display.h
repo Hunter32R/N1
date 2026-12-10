@@ -10,11 +10,10 @@ public:
     void clear();
     void update();
     
-    // Используем 128x32, но ограничиваем область до 96x16
-    U8G2_SSD1306_128X32_1_SW_I2C& getU8g2() { return u8g2; }
+    U8G2_SSD1316_128X32_1_SW_I2C& getU8g2() { return u8g2; }
     
 private:
-    U8G2_SSD1306_128X32_1_SW_I2C u8g2;
+    U8G2_SSD1316_128X32_1_SW_I2C u8g2;
 };
 
 extern Display display;
