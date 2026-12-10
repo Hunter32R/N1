@@ -25,7 +25,9 @@ jobs:
         run: |
           mkdir -p third_party
           git clone --depth 1 https://github.com/STMicroelectronics/cmsis_device_f1 third_party/cmsis_device_f1
-          git clone --depth 1 https://github.com/STMicroelectronics/cmsis_core third_party/cmsis_core
+          git clone --depth 1 --branch 5.9.0 https://github.com/ARM-software/CMSIS_5 third_party/CMSIS_5
+          ls third_party/CMSIS_5/CMSIS/Core/Include/core_cm3.h
+          ls third_party/cmsis_device_f1/Source/Templates/gcc/startup_stm32f103xb.s
 
       - name: Build
         run: make -j$(nproc)
