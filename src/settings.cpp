@@ -12,7 +12,6 @@ Settings::Settings() {
 }
 
 void Settings::begin() {
-    // В STM32duino EEPROM.begin() не нужен — emulation работает сразу
     load();
 }
 
@@ -55,7 +54,6 @@ void Settings::load() {
 void Settings::save() {
     data.crc32 = calcCRC32(&data);
     EEPROM.put(SETTINGS_ADDR, data);
-    // В STM32duino commit() не нужен — запись синхронная
 }
 
 bool Settings::isMagicValid() const {
