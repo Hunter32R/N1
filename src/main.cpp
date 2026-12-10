@@ -230,7 +230,7 @@ void setup() {
     u8.clearBuffer();
     u8.setFont(u8g2_font_5x7_tr);
     u8.drawStr(0, 7, "ZT-N1");
-    u8.drawStr(0, 16, "Ready...");
+    u8.drawStr(0, 15, "Ready...");
     display.update();
     delay(1000);
 }
