@@ -7,6 +7,7 @@
 #include "heater.h"
 #include "pid.h"
 #include "menu.h"
+#include "icons.h"
 
 typedef enum {
     STATE_IDLE,
@@ -16,6 +17,7 @@ typedef enum {
 } SystemState_t;
 
 SystemState_t systemState = STATE_IDLE;
+bool bootDiag = false;
 
 uint32_t lastControlMs = 0;
 uint32_t lastTempReadMs = 0;
@@ -225,12 +227,17 @@ void setup() {
     beep(1500, 100);
     
     lastActivityMs = millis();
-    
+
+    // Диагностика кнопок показывается только если ENTER удержан при старте.
+    bootDiag = (digitalRead(PIN_BTN3) == HIGH);
+
     auto& u8 = display.getU8g2();
     u8.clearBuffer();
-    u8.setFont(u8g2_font_5x7_tr);
-    u8.drawStr(0, 7, "ZT-N1");
-    u8.drawStr(0, 15, "Ready...");
+    u8.setDrawColor(1);
+    u8.drawXBMP(0, 4, 8, 8, ic_flame);
+    u8.setFont(u8g2_font_5x7_t_cyrillic);
+    u8.drawUTF8(11, 7, "ZT-N1");
+    u8.drawUTF8(11, 15, "ПАЯЛЬНИК");
     display.update();
     delay(1000);
 }
@@ -238,8 +245,8 @@ void setup() {
 void loop() {
     uint32_t now = millis();
     
-    // ═══ Диагностика первых 3 секунд ═══
-    if (now < 3000) {
+    // ═══ Диагностика (только если ENTER удержан при включении) ═══
+    if (bootDiag && now < 3000) {
         auto& u8 = display.getU8g2();
         u8.clearBuffer();
         u8.setFont(u8g2_font_4x6_tr);

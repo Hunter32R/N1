@@ -49,6 +49,14 @@ typedef U8G2_SSD1306_96X16_ER_F_SW_I2C DisplayU8G2;
 // Сдвиг делается в Display::update() без изменения координат в UI.
 #define DISP_X_MARGIN        6
 
+// Полезная ширина кадра (96 - отступ). Всё, что рисуется в буфер правее
+// DISP_CONTENT_W, на экран не попадает. Правый край для выравнивания — 90.
+#define DISP_CONTENT_W       (DISP_VISIBLE_W - DISP_X_MARGIN)
+#define DISP_RIGHT           DISP_CONTENT_W
+
+// Правый край для текста с небольшим запасом от кромки стекла.
+#define DISP_TEXT_RIGHT      (DISP_RIGHT - 2)
+
 // Базовые линии двух строк текста (шрифты 5x7 / 4x6) внутри 16 px:
 // строка 1 занимает y=1..7, строка 2 — y=9..15.
 #define DISP_LINE1_BASELINE  7
