@@ -7,17 +7,21 @@ Heater heater;
 Heater::Heater() : currentDuty(0) {}
 
 void Heater::begin() {
-    // Настраиваем PWM на PA1 (TIM2_CH2)
-    // В STM32duino используем analogWrite с настройкой частоты
-    pinMode(PIN_HEATER, PWM);
+    // В STM32duino НЕ НУЖНО вызывать pinMode(pin, PWM) — такого режима нет.
+    // analogWrite() сам настроит пин и таймер при первом вызове.
     
-    // PA15 требует отключения JTAG для использования как GPIO
-    // STM32duino делает это автоматически при pinMode, но для надёжности:
+    // Отключаем JTAG, чтобы PA15 и PA1 работали как GPIO
+    __HAL_RCC_AFIO_CLK_ENABLE();
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
     
-    // Частота PWM
+    // Задаём разрешение ШИМ (10 бит = 0..1023)
+    analogWriteResolution(10);
+    
+    // Частота PWM — в STM32duino функция называется analogWriteFrequency
+    // Вызывается ДО первого analogWrite
     analogWriteFrequency(HEATER_PWM_FREQ);
-    analogWriteResolution(10);  // 0..1023
+    
+    // Первичное выключение
     off();
 }
 
