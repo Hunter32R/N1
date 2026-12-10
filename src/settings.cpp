@@ -23,6 +23,8 @@ void Settings::resetToDefaults() {
     data.offTimeout = OFF_TIMEOUT_DEFAULT;
     data.brightness = 200;
     data.buzzerEnabled = 1;
+    data.calMask = 0;
+    data.reserved = 0;
     data.calADC[0] = CAL_POINT1_ADC;
     data.calADC[1] = CAL_POINT2_ADC;
     data.calADC[2] = CAL_POINT3_ADC;

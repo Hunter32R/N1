@@ -20,7 +20,8 @@ SystemState_t systemState = STATE_IDLE;
 bool bootDiag = false;
 
 uint32_t lastControlMs = 0;
-uint32_t lastTempReadMs = 0;
+uint32_t lastStateMs = 0;
+uint32_t lastControlUs = 0;
 uint32_t lastActivityMs = 0;
 uint32_t lastDisplayMs = 0;
 
@@ -29,41 +30,101 @@ float inputVoltage = 0.0f;
 uint16_t adcTempRaw = 0;
 uint16_t adcCurrRaw = 0;
 uint16_t adcVinRaw = 0;
+bool sensorFault = false;
+bool overTemp = false;
 
+/*
+ * АЦП -> температура. Используются только точки, откалиброванные по
+ * реальному АЦП (calMask). Пока таких меньше двух, работают значения
+ * по умолчанию из config.h. Две точки - прямая, три - ломаная.
+ */
 float adcToTemperature(uint16_t adc) {
-    const uint16_t* a = settings.data.calADC;
-    const int16_t* t = settings.data.calTemp;
-    
-    if (adc <= a[0]) {
-        if (a[1] == a[0]) return t[0];
-        return t[0] + (float)(adc - a[0]) * (t[1] - t[0]) / (a[1] - a[0]);
+    uint16_t a[3];
+    int16_t  t[3];
+    uint8_t  n = 0;
+
+    for (uint8_t i = 0; i < 3; i++) {
+        if (settings.data.calMask & (1 << i)) {
+            a[n] = settings.data.calADC[i];
+            t[n] = settings.data.calTemp[i];
+            n++;
+        }
     }
-    if (adc >= a[2]) {
-        if (a[2] == a[1]) return t[2];
-        return t[2] + (float)(adc - a[2]) * (t[2] - t[1]) / (a[2] - a[1]);
+    if (n < 2) {
+        a[0] = CAL_POINT1_ADC; t[0] = CAL_POINT1_TEMP;
+        a[1] = CAL_POINT2_ADC; t[1] = CAL_POINT2_TEMP;
+        a[2] = CAL_POINT3_ADC; t[2] = CAL_POINT3_TEMP;
+        n = 3;
     }
-    if (adc <= a[1]) {
-        return t[0] + (float)(adc - a[0]) * (t[1] - t[0]) / (a[1] - a[0]);
+
+    // сортировка по АЦП (n <= 3)
+    for (uint8_t i = 1; i < n; i++) {
+        uint16_t ka = a[i]; int16_t kt = t[i];
+        int8_t j = i - 1;
+        while (j >= 0 && a[j] > ka) { a[j + 1] = a[j]; t[j + 1] = t[j]; j--; }
+        a[j + 1] = ka; t[j + 1] = kt;
     }
-    return t[1] + (float)(adc - a[1]) * (t[2] - t[1]) / (a[2] - a[1]);
+
+    uint8_t sgm = (n == 3 && adc > a[1]) ? 1 : 0;
+    float da = (float)a[sgm + 1] - (float)a[sgm];
+    float r;
+    if (da < 1.0f) r = t[sgm];
+    else           r = t[sgm] + ((float)adc - (float)a[sgm]) * (float)(t[sgm + 1] - t[sgm]) / da;
+
+    if (r < -50.0f)  r = -50.0f;
+    if (r > 700.0f)  r = 700.0f;
+    return r;
 }
 
-void readAdc() {
-    uint32_t sumT = 0, sumC = 0, sumV = 0;
-    const int N = 8;
-    
-    for (int i = 0; i < N; i++) {
-        sumT += analogRead(PIN_ADC_TEMP);
-        sumC += analogRead(PIN_ADC_CURR);
-        sumV += analogRead(PIN_ADC_VIN);
+/*
+ * Один цикл измерения. Нагрев на время замера отключается, после паузы
+ * TEMP_SETTLE_US (ОУ термопары успокаивается после коммутации силового
+ * ключа) снимается TEMP_SAMPLES отсчётов, из которых отбрасываются
+ * крайние значения (устойчиво к одиночным выбросам от помех).
+ */
+void measureAll() {
+    static uint8_t vinCounter = 0;
+    uint16_t buf[TEMP_SAMPLES];
+
+    heater.pauseOutput();
+    delayMicroseconds(TEMP_SETTLE_US);
+
+    for (uint8_t i = 0; i < TEMP_SAMPLES; i++) {
+        buf[i] = analogRead(PIN_ADC_TEMP);
     }
-    
-    adcTempRaw = sumT / N;
-    adcCurrRaw = sumC / N;
-    adcVinRaw  = sumV / N;
-    
-    currentTemp = adcToTemperature(adcTempRaw);
-    inputVoltage = (adcVinRaw / ADC_MAX_VALUE) * ADC_VREF * VIN_DIVIDER_K;
+
+    bool readVin = (vinCounter == 0);
+    vinCounter = (vinCounter + 1) % VIN_EVERY_N_CYCLES;
+    uint32_t sv = 0;
+    if (readVin) {
+        for (uint8_t i = 0; i < 4; i++) sv += analogRead(PIN_ADC_VIN);
+    }
+
+    heater.resumeOutput();
+
+    // сортировка вставками и усечённое среднее
+    for (uint8_t i = 1; i < TEMP_SAMPLES; i++) {
+        uint16_t k = buf[i];
+        int8_t j = i - 1;
+        while (j >= 0 && buf[j] > k) { buf[j + 1] = buf[j]; j--; }
+        buf[j + 1] = k;
+    }
+    uint32_t sum = 0;
+    for (uint8_t i = TEMP_TRIM; i < TEMP_SAMPLES - TEMP_TRIM; i++) sum += buf[i];
+    adcTempRaw = (uint16_t)((sum + (TEMP_SAMPLES - 2 * TEMP_TRIM) / 2) /
+                            (TEMP_SAMPLES - 2 * TEMP_TRIM));
+
+    if (readVin) {
+        adcVinRaw = sv / 4;
+        inputVoltage = (adcVinRaw / ADC_MAX_VALUE) * ADC_VREF * VIN_DIVIDER_K;
+    }
+
+    // защита: обрыв датчика и перегрев (с гистерезисом)
+    sensorFault = (adcTempRaw >= SENSOR_OPEN_ADC);
+    currentTemp = sensorFault ? 0.0f : adcToTemperature(adcTempRaw);
+
+    if (currentTemp > OVERTEMP_CUTOFF) overTemp = true;
+    else if (currentTemp < OVERTEMP_CUTOFF - 30.0f) overTemp = false;
 }
 
 bool readVibroSensor() {
@@ -121,8 +182,7 @@ void updateStateMachine() {
             
         case STATE_SLEEP:
             if (vibroActive || anyButtonPressed) {
-                systemState = STATE_HEATING;
-                pid.reset();
+                systemState = STATE_HEATING;   // интеграл ПИД сохраняем
                 beep();
                 break;
             }
@@ -144,9 +204,9 @@ void updateStateMachine() {
     }
 }
 
-void updateHeater() {
+void updateHeater(float dt) {
     float setpoint;
-    
+
     switch (systemState) {
         case STATE_HEATING:
             setpoint = settings.data.targetTemp;
@@ -156,21 +216,23 @@ void updateHeater() {
             break;
         default:
             heater.off();
+            pid.reset();
             menu.setPower(0);
             menu.setHeatingOn(false);
             return;
     }
-    
-    if (currentTemp > 500.0f) {
+
+    if (sensorFault || overTemp) {
         heater.off();
+        pid.reset();
         menu.setPower(0);
+        menu.setHeatingOn(false);
         return;
     }
-    
-    float dt = CONTROL_LOOP_MS / 1000.0f;
+
     float output = pid.compute(setpoint, currentTemp, dt);
     heater.setPower((uint16_t)output);
-    
+
     menu.setPower((uint8_t)(output / 10.0f));
     menu.setHeatingOn(output > 10.0f);
 }
@@ -267,31 +329,30 @@ void loop() {
     
     buttons.update();
     
-    if (now - lastTempReadMs >= TEMP_READ_MS) {
-        lastTempReadMs = now;
-        
-        uint16_t savedPower = heater.getPower();
-        heater.off();
-        delayMicroseconds(100);
-        
-        readAdc();
-        
-        if (systemState != STATE_OFF && systemState != STATE_IDLE) {
-            heater.setPower(savedPower);
-        }
-        
-        menu.setCurrentTemp(currentTemp);
-        menu.setVoltage(inputVoltage);
+    // Автомат состояний (вибро, кнопки, сон) - быстрый опрос.
+    if (now - lastStateMs >= STATE_LOOP_MS) {
+        lastStateMs = now;
+        updateStateMachine();
     }
-    
+
+    // Цикл регулирования: пауза нагрева -> замер -> ПИД -> нагрев.
+    // dt считается по реальному времени между замерами.
     if (now - lastControlMs >= CONTROL_LOOP_MS) {
         lastControlMs = now;
-        
-        updateStateMachine();
-        updateHeater();
+
+        uint32_t us = micros();
+        float dt = (us - lastControlUs) / 1000000.0f;
+        lastControlUs = us;
+        if (dt > 0.5f) dt = CONTROL_LOOP_MS / 1000.0f;   // первый проход / длинная пауза
+
+        measureAll();
+        menu.setCurrentTemp(currentTemp);
+        menu.setVoltage(inputVoltage);
+
+        updateHeater(dt);
         checkTempReached();
     }
-    
+
     if (now - lastDisplayMs >= 50) {
         lastDisplayMs = now;
         menu.setTargetTemp(settings.data.targetTemp);

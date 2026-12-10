@@ -23,6 +23,14 @@ void Heater::setPower(uint16_t duty) {
     analogWrite(PIN_HEATER, pwm);
 }
 
+void Heater::pauseOutput() {
+    analogWrite(PIN_HEATER, 0);
+}
+
+void Heater::resumeOutput() {
+    if (currentDuty) analogWrite(PIN_HEATER, (uint32_t)currentDuty * 1023 / 999);
+}
+
 void Heater::off() {
     currentDuty = 0;
     analogWrite(PIN_HEATER, 0);

@@ -10,6 +10,9 @@
 
 Menu menu;
 
+// Усреднённый отсчёт АЦП датчика температуры (обновляется в main.cpp)
+extern uint16_t adcTempRaw;
+
 /* ─────────────────────────── графика ─────────────────────────── */
 
 static void drawIcon(U8G2 &u8, uint8_t x, uint8_t y,
@@ -325,7 +328,13 @@ void Menu::handleButtons() {
             }
             if (en == BTN_EVENT_PRESS) {
                 currentScreen = SCREEN_CAL_POINT;
-                editCalTemp = settings.data.calTemp[calPointIndex];
+                if (settings.data.calMask & (1 << calPointIndex)) {
+                    editCalTemp = settings.data.calTemp[calPointIndex];
+                } else {
+                    // точка ещё не откалибрована: начинаем с текущих показаний
+                    int t = ((int)currentTemp + 5) / 10 * 10;
+                    editCalTemp = (t < 20) ? 100 : t;
+                }
                 beep();
             }
             if (en == BTN_EVENT_LONG_PRESS) {
@@ -345,8 +354,21 @@ void Menu::handleButtons() {
                 if (editCalTemp < 20) editCalTemp = 20;
             }
             if (en == BTN_EVENT_PRESS) {
-                settings.data.calTemp[calPointIndex] = editCalTemp;
-                settings.save();
+                // Запоминаем пару: ТЕКУЩИЙ отсчёт АЦП <-> температура по
+                // образцовому термометру, которую ввёл пользователь.
+                bool dup = false;
+                for (uint8_t i = 0; i < 3; i++) {
+                    if (i == calPointIndex) continue;
+                    if (!(settings.data.calMask & (1 << i))) continue;
+                    int d = (int)settings.data.calADC[i] - (int)adcTempRaw;
+                    if (d < 5 && d > -5) dup = true;   // слишком близко к другой точке
+                }
+                if (!dup) {
+                    settings.data.calTemp[calPointIndex] = editCalTemp;
+                    settings.data.calADC[calPointIndex]  = adcTempRaw;
+                    settings.data.calMask |= (1 << calPointIndex);
+                    settings.save();
+                }
                 currentScreen = SCREEN_CALIBRATION;
                 beep();
             }
@@ -539,7 +561,7 @@ void Menu::drawCalibrationScreen() {
 
     if (currentScreen == SCREEN_CAL_POINT) {
         char lab[16];
-        snprintf(lab, sizeof(lab), "ТОЧКА%d", calPointIndex + 1);
+        snprintf(lab, sizeof(lab), "T%d A%d", calPointIndex + 1, (int)adcTempRaw);
         editScreen(u8, ic_target, lab, editCalTemp, "C");
         return;
     }
@@ -554,7 +576,10 @@ void Menu::drawCalibrationScreen() {
 
         char lab[16];
         snprintf(lab, sizeof(lab), "ТОЧКА%d", i + 1);
-        snprintf(val, sizeof(val), "%d", (int)settings.data.calTemp[i]);
+        if (settings.data.calMask & (1 << i))
+            snprintf(val, sizeof(val), "%d", (int)settings.data.calTemp[i]);
+        else
+            snprintf(val, sizeof(val), "--");
         listRow(u8, r * 8, ic_target, lab, val, i == calPointIndex);
     }
 

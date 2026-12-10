@@ -9,6 +9,8 @@ typedef struct {
     uint16_t offTimeout;
     uint8_t  brightness;
     uint8_t  buzzerEnabled;
+    uint8_t  calMask;       // бит i = точка i откалибрована по реальному АЦП
+    uint8_t  reserved;
     uint16_t calADC[3];
     int16_t  calTemp[3];
     uint32_t crc32;
