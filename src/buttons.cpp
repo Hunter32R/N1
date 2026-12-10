@@ -5,21 +5,29 @@
 Buttons buttons;
 
 Buttons::Buttons() {
-    btn[BTN_ID_UP].pin    = PIN_BTN1;
-    btn[BTN_ID_DOWN].pin  = PIN_BTN2;
-    btn[BTN_ID_ENTER].pin = PIN_BTN3;
+    btn[BTN_ID_UP].pin    = PIN_BTN1;   // PB4
+    btn[BTN_ID_DOWN].pin  = PIN_BTN2;   // PB8
+    btn[BTN_ID_ENTER].pin = PIN_BTN3;   // PB9
 }
 
 void Buttons::begin() {
+    // JTAG должен быть уже отключён в setup() до вызова этой функции!
+    
     for (int i = 0; i < BTN_COUNT; i++) {
-        pinMode(btn[i].pin, INPUT_PULLUP);
-        btn[i].currentState = HIGH;
-        btn[i].lastState = HIGH;
+        // INPUT_PULLDOWN — внутренняя подтяжка к GND (~40 кОм)
+        // В покое пин = LOW, при нажатии (подача +3.3V через резистор 1кОм) = HIGH
+        pinMode(btn[i].pin, INPUT_PULLDOWN);
+        
+        btn[i].currentState = LOW;  // В покое — LOW
+        btn[i].lastState = LOW;
         btn[i].eventConsumed = true;
         btn[i].pressTime = 0;
         btn[i].lastRepeatTime = 0;
         btn[i].event = BTN_EVENT_NONE;
     }
+    
+    // Отдельно для PA15 (датчик вибрации) — та же логика
+    pinMode(PIN_VIBRO, INPUT_PULLDOWN);
 }
 
 void Buttons::update() {
@@ -37,12 +45,12 @@ void Buttons::update() {
             if (raw != btn[i].currentState) {
                 btn[i].currentState = raw;
                 
-                if (raw == LOW) {
-                    // Нажата
+                if (raw == HIGH) {
+                    // Нажата (подача +3.3V через резистор)
                     btn[i].pressTime = now;
                     btn[i].eventConsumed = false;
                 } else {
-                    // Отпущена
+                    // Отпущена (подтяжка к GND)
                     if (!btn[i].eventConsumed) {
                         btn[i].event = BTN_EVENT_PRESS;
                     }
@@ -50,7 +58,7 @@ void Buttons::update() {
             }
             
             // Долгое нажатие и автоповтор
-            if (btn[i].currentState == LOW) {
+            if (btn[i].currentState == HIGH) {  // Изменено с LOW на HIGH
                 uint32_t held = now - btn[i].pressTime;
                 
                 if (held > 1000 && !btn[i].eventConsumed) {
@@ -79,5 +87,5 @@ ButtonEvent_t Buttons::getEvent(ButtonId_t id) {
 
 bool Buttons::isPressed(ButtonId_t id) {
     if (id >= BTN_COUNT) return false;
-    return btn[id].currentState == LOW;
+    return btn[id].currentState == HIGH;  // Изменено с LOW на HIGH
 }
