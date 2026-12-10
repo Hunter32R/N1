@@ -30,5 +30,5 @@
 #define VIN_DIVIDER_K   ((VIN_DIVIDER_R1 + VIN_DIVIDER_R2) / VIN_DIVIDER_R2)  // 11.0
 
 // === ADC ===
-#define ADC_RESOLUTION  4095.0f
+#define ADC_MAX_VALUE   4095.0f
 #define ADC_VREF        3.3f
