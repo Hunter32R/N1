@@ -1,0 +1,51 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi make
+
+      - name: Fetch CMSIS
+        run: |
+          mkdir -p third_party
+          git clone --depth 1 https://github.com/STMicroelectronics/cmsis_device_f1 third_party/cmsis_device_f1
+          git clone --depth 1 https://github.com/STMicroelectronics/cmsis_core third_party/cmsis_core
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Size
+        run: arm-none-eabi-size build/zt-n1.elf
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zt-n1-firmware
+          path: |
+            build/zt-n1.elf
+            build/zt-n1.bin
+            build/zt-n1.hex
+            build/zt-n1.map
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/zt-n1.bin
+            build/zt-n1.hex
