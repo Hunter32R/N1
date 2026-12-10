@@ -10,11 +10,12 @@ public:
     void clear();
     void update();
     
-    U8G2_SSD1312_128X32_1_SW_I2C& getU8g2() { return u8g2; }
+    // Изменён тип на 96x16
+    U8G2_SSD1306_96X16_1_SW_I2C& getU8g2() { return u8g2; }
     
 private:
-    // Software I2C, без аппаратного буфера (1 = без буфера)
-    U8G2_SSD1312_128X32_1_SW_I2C u8g2;
+    // Было: U8G2_SSD1312_128X32_1_SW_I2C
+    U8G2_SSD1306_96X16_1_SW_I2C u8g2;
 };
 
 extern Display display;
