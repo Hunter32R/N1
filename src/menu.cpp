@@ -240,128 +240,148 @@ void Menu::draw() {
 
 void Menu::drawMainScreen() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_9x15_tr);
     
-    // Большая текущая температура
-    char buf[20];
+    // Верхняя строка (y=7): текущая температура
+    u8.setFont(u8g2_font_9x15_tr);
+    char buf[16];
     if (currentTemp < 0) {
         snprintf(buf, sizeof(buf), "---");
     } else {
         snprintf(buf, sizeof(buf), "%3d", (int)currentTemp);
     }
-    u8.drawStr(0, 14, buf);
+    u8.drawStr(0, 13, buf);
     
+    // Целевая температура поменьше справа
     u8.setFont(u8g2_font_5x7_tr);
-    u8.drawStr(32, 14, "C");
+    snprintf(buf, sizeof(buf), "/%d", targetTemp);
+    u8.drawStr(32, 13, buf);
     
-    // Целевая температура
-    snprintf(buf, sizeof(buf), "/ %3d", targetTemp);
-    u8.drawStr(42, 14, buf);
-    
-    // Индикатор нагрева (мигает)
+    // Индикатор нагрева
     if (heatingOn && (millis() / 250) % 2) {
-        u8.drawBox(76, 4, 8, 12);
+        u8.drawFrame(58, 4, 7, 9);
+        u8.drawBox(60, 6, 3, 5);
     }
     
     // Индикатор сна
     if (sleeping) {
-        u8.drawStr(90, 14, "SLP");
+        u8.drawStr(70, 13, "SLP");
     }
     
-    // Нижняя строка
-    u8.setFont(u8g2_font_5x7_tr);
-    snprintf(buf, sizeof(buf), "PWR:%3d%%", power);
-    u8.drawStr(0, 30, buf);
+    // Нижняя строка (y=16 не влезет — используем ту же строку, но правее)
+    // Для 16-строчного экрана нижнюю строку рисуем в той же области,
+    // но можно сделать двухстраничную анимацию. Пока просто компактно:
+    // Показываем мощность и напряжение в одной строке с температурой — 
+    // чередуем каждые 2 секунды.
+    static uint32_t lastSwitch = 0;
+    static bool showExtra = false;
+    if (millis() - lastSwitch > 2000) {
+        showExtra = !showExtra;
+        lastSwitch = millis();
+    }
     
-    snprintf(buf, sizeof(buf), "%4.1fV", voltage);
-    u8.drawStr(60, 30, buf);
-    
-    snprintf(buf, sizeof(buf), "v" FW_VERSION);
-    u8.drawStr(96, 30, buf);
+    if (!showExtra) {
+        // Режим 1: мощность и напряжение внизу
+        u8.setFont(u8g2_font_4x6_tr);
+        snprintf(buf, sizeof(buf), "%d%%", (int)(heater.getPower() / 10));
+        u8.drawStr(0, 16, buf);  // 16 = вторая строка для 4x6 шрифта
+        
+        snprintf(buf, sizeof(buf), "%.1fV", voltage);
+        u8.drawStr(30, 16, buf);
+    } else {
+        u8.setFont(u8g2_font_4x6_tr);
+        snprintf(buf, sizeof(buf), "SET:%d", targetTemp);
+        u8.drawStr(0, 16, buf);
+    }
 }
 
 void Menu::drawSettingsMenu() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_6x10_tr);
+    u8.setFont(u8g2_font_5x7_tr);
     
     const char* items[] = {
-        "Temperature",
-        "Sleep config",
-        "Calibration",
-        "Brightness",
-        "Buzzer",
-        "Reset"
+        "Temp", "Sleep", "Cal",
+        "Bright", "Buzzer", "Reset"
     };
     
-    u8.drawStr(0, 10, "== SETTINGS ==");
+    // Заголовок
+    u8.drawStr(0, 7, "SETTINGS");
     
-    for (int i = 0; i < 4; i++) {
-        int idx = menuCursor - 1 + i;
-        if (idx >= 0 && idx < 6) {
-            int y = 20 + i * 10;
-            if (idx == menuCursor) {
-                u8.drawStr(0, y, ">");
-            }
-            u8.drawStr(8, y, items[idx]);
-        }
+    // Показываем 2 пункта вокруг курсора
+    int prev = menuCursor > 0 ? menuCursor - 1 : 0;
+    int next = menuCursor;
+    
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%s%s", prev == menuCursor ? ">" : " ", items[prev]);
+    u8.drawStr(0, 16, buf);
+    
+    if (next != prev && next < 6) {
+        snprintf(buf, sizeof(buf), "%s%s", next == menuCursor ? ">" : " ", items[next]);
+        u8.drawStr(48, 16, buf);
     }
 }
 
 void Menu::drawSetTempScreen() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_9x15_tr);
-    
-    u8.drawStr(0, 14, "SET TEMP:");
-    char buf[10];
-    snprintf(buf, sizeof(buf), "%3d", editTemp);
-    u8.drawStr(72, 14, buf);
+    char buf[20];
     
     u8.setFont(u8g2_font_5x7_tr);
-    u8.drawStr(0, 30, "ENTER to save");
+    u8.drawStr(0, 7, "SET TEMP:");
+    
+    u8.setFont(u8g2_font_9x15_tr);
+    snprintf(buf, sizeof(buf), "%3d", editTemp);
+    u8.drawStr(20, 16, buf);  // на второй строке крупно
 }
 
 void Menu::drawSleepCfgScreen() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_6x10_tr);
+    u8.setFont(u8g2_font_5x7_tr);
     
-    char buf[30];
-    const char* cursor = (menuCursor == 0) ? ">" : " ";
-    snprintf(buf, sizeof(buf), "%sSleep T: %3d C", cursor, editSleepTemp);
-    u8.drawStr(0, 10, buf);
+    char buf[20];
+    const char* c0 = (menuCursor == 0) ? ">" : " ";
+    const char* c1 = (menuCursor == 1) ? ">" : " ";
+    const char* c2 = (menuCursor == 2) ? ">" : " ";
     
-    cursor = (menuCursor == 1) ? ">" : " ";
-    snprintf(buf, sizeof(buf), "%sSleep t: %3d s", cursor, editSleepTimeout);
-    u8.drawStr(0, 20, buf);
-    
-    cursor = (menuCursor == 2) ? ">" : " ";
-    snprintf(buf, sizeof(buf), "%sOff t:  %3d s", cursor, editOffTimeout);
-    u8.drawStr(0, 30, buf);
+    // Показываем только текущий редактируемый параметр
+    switch (menuCursor) {
+        case 0:
+            snprintf(buf, sizeof(buf), "%sSleep T:%3dC", c0, editSleepTemp);
+            u8.drawStr(0, 7, buf);
+            u8.drawStr(0, 16, "UP/DN to change");
+            break;
+        case 1:
+            snprintf(buf, sizeof(buf), "%sSleep t:%3ds", c1, editSleepTimeout);
+            u8.drawStr(0, 7, buf);
+            u8.drawStr(0, 16, "UP/DN to change");
+            break;
+        case 2:
+            snprintf(buf, sizeof(buf), "%sOff t: %3ds", c2, editOffTimeout);
+            u8.drawStr(0, 7, buf);
+            u8.drawStr(0, 16, "UP/DN to change");
+            break;
+    }
 }
 
 void Menu::drawCalibrationScreen() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_6x10_tr);
+    u8.setFont(u8g2_font_5x7_tr);
+    char buf[20];
     
     if (currentScreen == SCREEN_CAL_POINT) {
-        char buf[30];
-        snprintf(buf, sizeof(buf), "CAL P%d: %3d C", calPointIndex + 1, editCalTemp);
-        u8.drawStr(0, 14, buf);
-        u8.drawStr(0, 30, "ENTER to save");
+        snprintf(buf, sizeof(buf), "CAL P%d", calPointIndex + 1);
+        u8.drawStr(0, 7, buf);
+        snprintf(buf, sizeof(buf), "%3d C", editCalTemp);
+        u8.drawStr(20, 16, buf);
     } else {
-        u8.drawStr(0, 10, "CALIBRATION");
-        char buf[30];
-        for (int i = 0; i < 3; i++) {
-            const char* cursor = (i == calPointIndex) ? ">" : " ";
-            snprintf(buf, sizeof(buf), "%sP%d: %3d C", cursor, i + 1, settings.data.calTemp[i]);
-            u8.drawStr(0, 20 + i * 10, buf);
-        }
+        u8.drawStr(0, 7, "CALIBRATION");
+        const char* c = (calPointIndex == 0) ? ">" : " ";
+        snprintf(buf, sizeof(buf), "%sP1:%3d", c, settings.data.calTemp[0]);
+        u8.drawStr(0, 16, buf);
     }
 }
 
 void Menu::drawAboutScreen() {
     auto& u8 = display.getU8g2();
-    u8.setFont(u8g2_font_6x10_tr);
-    u8.drawStr(0, 10, "ZT-N1 Soldering");
-    u8.drawStr(0, 20, "FW: " FW_VERSION);
-    u8.drawStr(0, 30, FW_DATE);
+    u8.setFont(u8g2_font_5x7_tr);
+    u8.drawStr(0, 7, "ZT-N1 v" FW_VERSION);
+    u8.drawStr(0, 16, FW_DATE);
 }
