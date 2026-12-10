@@ -71,7 +71,7 @@ void readAdc() {
     currentTemp = adcToTemperature(adcTempRaw);
     
     // Напряжение через делитель
-    inputVoltage = (adcVinRaw / ADC_RESOLUTION) * ADC_VREF * VIN_DIVIDER_K;
+    inputVoltage = (adcVinRaw / ADC_MAX_VALUE) * ADC_VREF * VIN_DIVIDER_K;
 }
 
 // === Обработка датчика вибрации ===
