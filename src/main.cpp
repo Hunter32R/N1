@@ -32,6 +32,7 @@ float inputCurrent = 0.0f;
 int   inputWatts = 0;
 uint16_t adcTempRaw = 0;
 uint16_t adcCurrRaw = 0;
+uint16_t adcCurrZero = 0;
 uint16_t adcVinRaw = 0;
 bool sensorFault = false;
 bool overTemp = false;
@@ -125,7 +126,11 @@ void measureAll() {
             heater.pauseOutput();
 
             adcCurrRaw = (uint16_t)((sc + CURR_SAMPLES / 2) / CURR_SAMPLES);
-            float volts = (adcCurrRaw / ADC_MAX_VALUE) * ADC_VREF;
+
+            // Вычитаем смещение ОУ, снятое при выключенном нагреве на старте.
+            int32_t cr = (int32_t)adcCurrRaw - (int32_t)adcCurrZero;
+            if (cr < 0) cr = 0;
+            float volts = (cr / ADC_MAX_VALUE) * ADC_VREF;
             float peak  = volts / CURR_SENSE_V_PER_A;
             if (peak < 0.0f) peak = 0.0f;
 
@@ -319,6 +324,14 @@ void setup() {
     pinMode(PIN_ADC_TEMP, INPUT_ANALOG);
     pinMode(PIN_ADC_CURR, INPUT_ANALOG);
     pinMode(PIN_ADC_VIN, INPUT_ANALOG);
+
+    // Нулевой уровень датчика тока (нагрев ещё выключен): смещение ОУ
+    // и постоянная составляющая АЦП. Используется как база для тока.
+    {
+        uint32_t z = 0;
+        for (uint8_t i = 0; i < 16; i++) z += analogRead(PIN_ADC_CURR);
+        adcCurrZero = (uint16_t)((z + 8) / 16);
+    }
     
     menu.begin();
     menu.setTargetTemp(settings.data.targetTemp);
@@ -387,8 +400,12 @@ void loop() {
         snprintf(buf, sizeof(buf), "Traw:%4d", (int)adcTempRaw);
         u8.drawStr(0, DISP_LINE3_BASELINE, buf);
 
-        snprintf(buf, sizeof(buf), "Iraw:%4d Vraw:%4d",
-                 (int)adcCurrRaw, (int)adcVinRaw);
+        snprintf(buf, sizeof(buf), "Traw:%4d Vraw:%4d",
+                 (int)adcTempRaw, (int)adcVinRaw);
+        u8.drawStr(0, DISP_LINE3_BASELINE, buf);
+
+        snprintf(buf, sizeof(buf), "I0:%4d Imax:%4d",
+                 (int)adcCurrZero, (int)adcCurrRaw);
         u8.drawStr(0, DISP_LINE4_BASELINE, buf);
 
         display.update();
