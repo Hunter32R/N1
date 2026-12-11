@@ -156,13 +156,15 @@ void Menu::handleButtons() {
             break;
 
         case SCREEN_SETTINGS: {
+            // В меню навигация наоборот: кнопка 1 (DN) — вверх по списку,
+            // кнопка 2 (UP) — вниз. В редакторах UP/DOWN остаются +/−.
             const uint8_t items = 7;
             if (up == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + items - 1) % items;
+                menuCursor = (menuCursor + 1) % items;
                 beep();
             }
             if (dn == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + 1) % items;
+                menuCursor = (menuCursor + items - 1) % items;
                 beep();
             }
             if (en == BTN_EVENT_PRESS) {
@@ -243,13 +245,14 @@ void Menu::handleButtons() {
             break;
 
         case SCREEN_SLEEP_CFG: {
+            // Навигация в меню: кнопка 1 (DN) — вверх, кнопка 2 (UP) — вниз.
             const uint8_t items = 3;
             if (up == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + items - 1) % items;
+                menuCursor = (menuCursor + 1) % items;
                 beep();
             }
             if (dn == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + 1) % items;
+                menuCursor = (menuCursor + items - 1) % items;
                 beep();
             }
             if (en == BTN_EVENT_PRESS) {
@@ -307,12 +310,13 @@ void Menu::handleButtons() {
         }
 
         case SCREEN_CALIBRATION:
+            // Навигация в меню: кнопка 1 (DN) — вверх, кнопка 2 (UP) — вниз.
             if (up == BTN_EVENT_PRESS) {
-                calPointIndex = (calPointIndex + 2) % 3;
+                calPointIndex = (calPointIndex + 1) % 3;
                 beep();
             }
             if (dn == BTN_EVENT_PRESS) {
-                calPointIndex = (calPointIndex + 1) % 3;
+                calPointIndex = (calPointIndex + 2) % 3;
                 beep();
             }
             if (en == BTN_EVENT_PRESS) {
