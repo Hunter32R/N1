@@ -1,6 +1,6 @@
 #pragma once
 
-#define FW_VERSION      "1.6.4"
+#define FW_VERSION      "1.6.5"
 #define FW_DATE         __DATE__
 
 // === PID регулятор (выход 0..999 = скважность ШИМ) ===

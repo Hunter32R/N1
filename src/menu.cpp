@@ -755,6 +755,9 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
 
     if (unit[0] == 'C' && unit[1] == '\0') {
         drawDegreeC(u8, 68, 13, 1);
+    } else if (unit[0] == '%' && unit[1] == '\0') {
+        // Знак % шрифтом выглядел неряшливо — рисуем свой, в стиле цифр.
+        drawBitmap(u8, 68, 11, ic_percent, 1);
     } else if (unit[0] != '\0') {
         drawText(u8, 68, 26, unit, u8g2_font_7x13_t_cyrillic, 1);
     }

@@ -341,3 +341,22 @@ static const char *const ic_flame_splash_rows[] = {
     "........XX........",
 };
 static const Bitmap ic_flame_splash = {ic_flame_splash_rows, 18, 22};
+
+// Знак процента 10x14 (в стиле крупных цифр, штрих диагонали 2 px).
+static const char *const ic_percent_rows[] = {
+    ".XXX....XX",
+    "X...X..XX.",
+    "X...X..XX.",
+    "X...X.XX..",
+    ".XXX.XX...",
+    ".....XX...",
+    "....XX....",
+    "...XX.....",
+    "..XX......",
+    "..XX..XXX.",
+    ".XX..X...X",
+    "XX...X...X",
+    "XX...X...X",
+    "X.....XXX.",
+};
+static const Bitmap ic_percent = {ic_percent_rows, 10, 14};
