@@ -10,8 +10,11 @@
  * Инициализация взята из спецификации панели (раздел 4.4, actual
  * application example), а не из универсального драйвера U8g2:
  *   mux 0x1F (1/32), display offset 0x10 (COM16..COM47),
- *   segment remap A1, COM scan C8, COM pins 0x10 (alternative),
+ *   segment remap A0, COM scan C0, COM pins 0x10 (alternative),
  *   page addressing mode (0x20 0x02), precharge 0x22, vcomh 0x30.
+ * Спека даёт A1 + C8, но на этом модуле такая пара даёт изображение,
+ * повёрнутое на 180 градусов (зеркально по обеим осям), поэтому
+ * используются нормальные направления A0 + C0.
  * Универсальный init U8g2 (offset 0x00, COM 0x02, horizontal mode)
  * на этой панели показывает только половину строк и в перепутанном
  * порядке.
@@ -29,8 +32,8 @@ static const uint8_t display_init_seq[] = {
     U8X8_CA(0x0a8, 0x01f),          /* multiplex ratio = 1/32           */
     U8X8_CA(0x0ad, 0x040),          /* IREF selection                   */
     U8X8_CA(0x0d3, 0x010),          /* display offset: COM16..COM47     */
-    U8X8_C(0x0a1),                  /* segment remap                    */
-    U8X8_C(0x0c8),                  /* COM scan direction               */
+    U8X8_C(0x0a0),                  /* segment remap: нормальное направление */
+    U8X8_C(0x0c0),                  /* COM scan: нормальное направление      */
     U8X8_C(0x0a6),                  /* normal display                   */
     U8X8_C(0x040),                  /* display start line 0             */
     U8X8_C(0x0a4),                  /* output RAM to display            */
