@@ -139,6 +139,11 @@ private:
     RollState rollEdit;
     Screen_t editRollScreen;   // для какого экрана инициализирована rollEdit
 
+    // Пока идёт регулировка на главном экране, в центре — уставка;
+    // текущая температура её не перебивает (окно 3 с + удержание кнопок).
+    bool showSetpointNow;
+    bool prevShowSet;
+
     // Достижение уставки («поп» галочки) и подчёркивание SET
     bool wasReached;
     uint32_t reachedStartMs;

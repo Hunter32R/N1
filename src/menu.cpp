@@ -103,6 +103,7 @@ Menu::Menu()
       holdActive(false), holdStartMs(0),
       shownTemp(0), rollTemp{0, 0, 0}, rollSet{0, 0, 0}, rollEdit{0, 0, 0},
       editRollScreen(SCREEN_COUNT),
+      showSetpointNow(false), prevShowSet(false),
       wasReached(false), reachedStartMs(0), lastSetChangeMs(0),
       targetDirty(false), targetDirtyMs(0) {}
 
@@ -430,8 +431,29 @@ void Menu::update() {
     // Плавное «догоняние» температуры на главном экране + прокрутка цифр.
     int16_t t = (currentTemp > 0) ? (int16_t)(currentTemp + 0.5f) : 0;
     shownTemp = approachI(shownTemp, t, 6);
-    rollUpdate(rollTemp, shownTemp, now);
     rollUpdate(rollSet, targetTemp, now);   // анимация установки уставки
+
+    // Регулировка на главном экране: покажем уставку и не дадим текущей
+    // её перебить — окно 3 с после последнего изменения или пока держится
+    // кнопка +/−. Текущая температура при этом растёт в фоне без прокрутки
+    // (иначе цифры непрерывно сливаются в промежуточных кадрах), а по окончании
+    // регулировки один раз прокручивается от уставки к текущей.
+    bool showSet = currentScreen == SCREEN_MAIN &&
+        ((lastSetChangeMs > 0 && (now - lastSetChangeMs) < 3000) ||
+         buttons.isPressed(BTN_ID_UP) || buttons.isPressed(BTN_ID_DOWN));
+    if (showSet) {
+        // rollTemp заморожена
+    } else if (prevShowSet) {
+        rollTemp.from = rollSet.to;
+        rollTemp.to = shownTemp;
+        rollTemp.startMs = now;
+    } else if (now - rollTemp.startMs >= 150) {
+        rollTemp.from = rollTemp.to = shownTemp;
+    } else {
+        rollTemp.to = shownTemp;
+    }
+    prevShowSet = showSet;
+    showSetpointNow = showSet;
 
     // Прокрутка значения редактора.
     if (currentScreen == SCREEN_SET_TEMP ||
@@ -537,10 +559,10 @@ void Menu::drawSplash() {
         if (t >= letterTimes[i]) n = i + 1;
     }
     if (n > 0) {
-        char title[6];
-        memcpy(title, "ZT-N1", n);
-        title[n] = '\0';
-        drawText(u8, 24, 22, title, u8g2_font_9x15_t_cyrillic, 1);
+        const char *title = "ZT-N1";
+        for (int i = 0; i < n; i++) {
+            drawBigGlyph(u8, title[i], 24 + i * 12, 9, 1);
+        }
     }
     if (t >= 900) {
         drawTextR(u8, UI_RIGHT, 11, "v" FW_VERSION,
@@ -561,9 +583,9 @@ void Menu::drawMainScreen() {
     auto &u8 = display.getU8g2();
     uint32_t now = millis();
 
-    // Пока идёт регулировка (1.5 с после последнего изменения уставки),
-    // по центру — уставка с прокруткой цифр, иначе текущая температура.
-    bool showSet = lastSetChangeMs > 0 && (now - lastSetChangeMs) < 1500;
+    // Пока идёт регулировка, по центру — уставка с прокруткой цифр,
+    // иначе текущая температура (см. update()).
+    bool showSet = showSetpointNow;
 
     MainScreenData d;
     if (showSet) {
@@ -658,11 +680,11 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.setDrawColor(1);
             drawBitmapSplit(u8, 1, y + 1, *row.icon, fw, 0, 1);
             drawTextSplit(u8, 16, y + 13, row.label,
-                          u8g2_font_6x13B_t_cyrillic, fw, 0, 1);
-            u8.setFont(u8g2_font_6x13B_t_cyrillic);
+                          u8g2_font_7x13_t_cyrillic, fw, 0, 1);
+            u8.setFont(u8g2_font_7x13_t_cyrillic);
             int vx = 114 - u8.getUTF8Width(row.value);
             drawTextSplit(u8, vx, y + 13, row.value,
-                          u8g2_font_6x13B_t_cyrillic, fw, 0, 1);
+                          u8g2_font_7x13_t_cyrillic, fw, 0, 1);
             continue;
         }
 
@@ -670,11 +692,11 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
         {
             // Подпись влево, значение вправо, зазор между ними >= 8 px.
             // Не влезает — подпись бежит туда-сюда в своей зоне (прокрутка).
-            const uint8_t *font = u8g2_font_6x13B_t_cyrillic;
+            const uint8_t *font = u8g2_font_7x13_t_cyrillic;
             int zoneX = (row.kind == LIST_TOGGLE)
                             ? 98
                             : 114 - valueTextWidth(row.value, font, u8);
-            int avail = zoneX - 16 - 8;
+            int avail = zoneX - 16 - 6;
             u8.setFont(font);
             int labelW = u8.getUTF8Width(row.label);
             if (labelW <= avail) {
@@ -704,7 +726,7 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.setDrawColor(1);
         } else {
             drawValueTextR(u8, 114, y + 13, row.value,
-                           u8g2_font_6x13B_t_cyrillic, fg);
+                           u8g2_font_7x13_t_cyrillic, fg);
         }
     }
 
@@ -798,8 +820,8 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     if (unit[0] == 'C' && unit[1] == '\0') {
         drawDegreeC(u8, 68, 13, 1);
     } else if (unit[0] == '%' && unit[1] == '\0') {
-        // Знак % шрифтом выглядел неряшливо — рисуем свой, в стиле цифр.
-        drawBitmap(u8, 68, 11, ic_percent, 1);
+        // Знак % — крупный глиф из той же таблицы, что и цифры.
+        drawBigGlyph(u8, '%', 68, 11, 1);
     } else if (unit[0] != '\0') {
         drawText(u8, 68, 26, unit, u8g2_font_7x13_t_cyrillic, 1);
     }
@@ -906,12 +928,12 @@ void Menu::drawAboutScreen() {
     char buf[24];
 
     drawBitmap(u8, 1, 1, ic_chip, 1);
-    drawText(u8, 15, 13, "ZT-N1", u8g2_font_8x13_t_cyrillic, 1);
+    drawText(u8, 15, 13, "ZT-N1", u8g2_font_7x13_t_cyrillic, 1);
     drawTextR(u8, UI_RIGHT, 11, "v" FW_VERSION,
               u8g2_font_7x13_t_cyrillic, 1);
 
     drawBitmap(u8, 1, 17, ic_iron, 1);
-    drawText(u8, 15, 29, "ПАЯЛЬНИК", u8g2_font_8x13_t_cyrillic, 1);
+    drawText(u8, 15, 29, "ПАЯЛЬНИК", u8g2_font_7x13_t_cyrillic, 1);
     snprintf(buf, sizeof(buf), "%.1fВ", (double)voltage);
     drawTextR(u8, UI_RIGHT, 28, buf, u8g2_font_7x13_t_cyrillic, 1);
 }

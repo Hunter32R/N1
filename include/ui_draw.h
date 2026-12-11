@@ -61,3 +61,7 @@ int drawBigNumber(U8G2 &u8, int value, int x, int y,
 // Символ «°C»: ромб-градус + буква C шрифтом 7x13, низ буквы
 // на базовой линии y+13.
 void drawDegreeC(U8G2 &u8, int x, int y, uint8_t color);
+
+// Один крупный глиф (цифры, '-', '%', буквы Z/T/N) из той же таблицы,
+// что и крупные числа, — для заставки и знака процента.
+void drawBigGlyph(U8G2 &u8, char ch, int x, int y, uint8_t color);
