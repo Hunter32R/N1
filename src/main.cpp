@@ -8,7 +8,6 @@
 #include "pid.h"
 #include "menu.h"
 #include "mainscreen.h"
-#include "icons.h"
 
 typedef enum {
     STATE_IDLE,
@@ -370,39 +369,7 @@ void setup() {
     // Диагностика кнопок показывается только если ENTER удержан при старте.
     bootDiag = (digitalRead(PIN_BTN3) == HIGH);
 
-    /*
-     * Заставка: логотип «проявляется» шторкой слева направо, снизу
-     * заполняется полоса загрузки. ~1.2 с.
-     */
-    auto& u8 = display.getU8g2();
-    const int iw = u8.getUTF8Width("ZT-N1");
-    const int pw = u8.getUTF8Width("ПАЯЛЬНИК");
-
-    uint32_t t0 = millis();
-    while (millis() - t0 < 1200) {
-        uint32_t t = millis() - t0;
-
-        u8.clearBuffer();
-        u8.setDrawColor(1);
-        u8.setFont(u8g2_font_5x7_t_cyrillic);
-        u8.drawXBMP((DISP_CONTENT_W - 8) / 2, 0, 8, 8, ic_flame);
-        u8.drawUTF8((DISP_CONTENT_W - iw) / 2, 17, "ZT-N1");
-        u8.drawUTF8((DISP_CONTENT_W - pw) / 2, 28, "ПАЯЛЬНИК");
-
-        // полоса загрузки
-        int barW = DISP_CONTENT_W - 20;
-        int fill = (int)((uint32_t)barW * (t > 900 ? 900 : t) / 900);
-        u8.drawFrame(10, 30, barW + 1, 2);
-        if (fill > 0) u8.drawBox(11, 31, fill, 1);
-
-        // шторка: сначала проявляем логотип, потом всё остальное
-        int wipe = (t < 600) ? (int)(t * DISP_VISIBLE_W / 600) : DISP_VISIBLE_W;
-        display.setWipe((uint8_t)wipe);
-        display.update();
-
-        delay(20);
-    }
-    display.setWipe(DISP_VISIBLE_W);
+    // Заставка — экран SCREEN_SPLASH в Menu (старт в menu.begin()).
 }
 
 void loop() {

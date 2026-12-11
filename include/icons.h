@@ -1,77 +1,343 @@
 #pragma once
 #include <stdint.h>
 
-// 8x8 icons, XBM order: one byte per row (LSB = left pixel).
+// Пиксельные иконки (строки 'X' — светящийся пиксель).
+// Основная сетка меню/состояний — 12x14, splash-пламя — 18x22.
 
-static const uint8_t ic_thermo[8] = {
-    0x18, 0x28, 0x28, 0x28, 0x28, 0x3C, 0x3E, 0x1C
-};
-
-static const uint8_t ic_flame[8] = {
-    0x08, 0x0C, 0x1C, 0x3E, 0x3E, 0x3E, 0x1C, 0x10
-};
-
-static const uint8_t ic_moon[8] = {
-    0x3C, 0x0E, 0x07, 0x07, 0x07, 0x0E, 0x3C, 0x00
+struct Bitmap {
+    const char *const *rows;
+    uint8_t w;
+    uint8_t h;
 };
 
-static const uint8_t ic_power[8] = {
-    0x08, 0x08, 0x2A, 0x22, 0x22, 0x14, 0x08, 0x00
+static const char *const ic_thermo_rows[] = {
+    ".....XX.....",
+    "....XXXX....",
+    "....X..X....",
+    "....X..X....",
+    "....X..X....",
+    "....X..X....",
+    "....X..X....",
+    "....X..X....",
+    "....X..X....",
+    "...X.XX.X...",
+    "...XX..XX...",
+    "...X.XX.X...",
+    "....XXXX....",
+    ".....XX.....",
 };
+static const Bitmap ic_thermo = {ic_thermo_rows, 12, 14};
 
-static const uint8_t ic_sun[8] = {
-    0x08, 0x2A, 0x1C, 0x7F, 0x7F, 0x1C, 0x2A, 0x08
+static const char *const ic_moon_rows[] = {
+    "....XXXX.X..",
+    "..XX....XX..",
+    ".XX.........",
+    ".XX.....X...",
+    "XX..........",
+    "XX....XX....",
+    "XX..........",
+    ".XX.....X...",
+    ".XX.........",
+    "..XX....XX..",
+    "....XXXX....",
+    "............",
+    "............",
+    "............",
 };
+static const Bitmap ic_moon = {ic_moon_rows, 12, 14};
 
-static const uint8_t ic_sound[8] = {
-    0x10, 0x18, 0x5C, 0xBC, 0xBC, 0x5C, 0x18, 0x10
+static const char *const ic_target_rows[] = {
+    ".....XX.....",
+    "...XX..XX...",
+    "..X......X..",
+    ".XX......XX.",
+    ".X...XX...X.",
+    "XX...XX...XX",
+    "XX..XXXX..XX",
+    "XX...XX...XX",
+    ".X...XX...X.",
+    ".XX......XX.",
+    "..X......X..",
+    "...XX..XX...",
+    ".....XX.....",
+    "............",
 };
+static const Bitmap ic_target = {ic_target_rows, 12, 14};
 
-static const uint8_t ic_target[8] = {
-    0x08, 0x08, 0x3E, 0x22, 0x22, 0x3E, 0x08, 0x08
+static const char *const ic_sun_rows[] = {
+    ".....XX.....",
+    ".X...XX...X.",
+    "....XXXX....",
+    "..XXXXXXXX..",
+    ".XX.XXXX.XX.",
+    ".XXXXXXXXXX.",
+    "XXXXXXXXXXXX",
+    ".XXXXXXXXXX.",
+    ".XX.XXXX.XX.",
+    "..XXXXXXXX..",
+    "....XXXX....",
+    ".X...XX...X.",
+    ".....XX.....",
+    "............",
 };
+static const Bitmap ic_sun = {ic_sun_rows, 12, 14};
 
-static const uint8_t ic_reset[8] = {
-    0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81
+static const char *const ic_sound_on_rows[] = {
+    "....XX......",
+    "...XXXX.....",
+    "..XXXXX..X..",
+    ".XXXXXX..X.X",
+    "XXXXXX....X.",
+    "XXXXXX...X..",
+    "XXXXXX...X..",
+    "XXXXXX....X.",
+    ".XXXXXX..X.X",
+    "..XXXXX..X..",
+    "...XXXX.....",
+    "....XX......",
+    "............",
+    "............",
 };
+static const Bitmap ic_sound_on = {ic_sound_on_rows, 12, 14};
 
-static const uint8_t ic_chip[8] = {
-    0x24, 0x7E, 0xBD, 0xA5, 0xA5, 0xBD, 0x7E, 0x24
+static const char *const ic_sound_off_rows[] = {
+    "....XX......",
+    "...XXXX.....",
+    "..XXXXX.X.X.",
+    ".XXXXXX...XX",
+    "XXXXXX....XX",
+    "XXXXXX...XX.",
+    "XXXXXX....XX",
+    "XXXXXX...XX.",
+    ".XXXXXX...XX",
+    "..XXXXX.X.X.",
+    "...XXXX.....",
+    "....XX......",
+    "............",
+    "............",
 };
+static const Bitmap ic_sound_off = {ic_sound_off_rows, 12, 14};
 
-static const uint8_t ic_check[8] = {
-    0x00, 0x40, 0x60, 0x31, 0x1B, 0x0E, 0x04, 0x00
+static const char *const ic_trash_rows[] = {
+    "...XXXXXX...",
+    "..XXXXXXXX..",
+    "..X......X..",
+    "..X.XX..X...",
+    "..X.XX..X...",
+    "..X.XX..X...",
+    "..X.XX..X...",
+    "..X.XX..X...",
+    "..X.XX..X...",
+    "..XX....XX..",
+    "..X......X..",
+    "...XXXXXX...",
+    "............",
+    "............",
 };
+static const Bitmap ic_trash = {ic_trash_rows, 12, 14};
 
-static const uint8_t ic_hourglass[8] = {
-    0x7E, 0x24, 0x18, 0x18, 0x18, 0x24, 0x42, 0x7E
+static const char *const ic_chip_rows[] = {
+    ".X..X..X....",
+    ".X..X..X....",
+    ".XXXXXXXXX..",
+    ".X.......X..",
+    ".X.XXXXX.X..",
+    ".X.X...X.X..",
+    ".X.X.X.X.X..",
+    ".X.X...X.X..",
+    ".X.XXXXX.X..",
+    ".X.......X..",
+    ".XXXXXXXXX..",
+    ".X..X..X....",
+    ".X..X..X....",
+    "............",
 };
+static const Bitmap ic_chip = {ic_chip_rows, 12, 14};
 
-static const uint8_t ic_warn[8] = {
-    0x08, 0x14, 0x22, 0x2A, 0x2A, 0x22, 0x3E, 0x00
+static const char *const ic_iron_rows[] = {
+    "....XXXX....",
+    "....XXXX....",
+    "....X..X....",
+    "....X..X....",
+    "....XXXX....",
+    ".....XX.....",
+    ".....XX.....",
+    "....XXXX....",
+    "....XXXX....",
+    "...XXXXXX...",
+    "....XXXX....",
+    ".....XX.....",
+    ".....XX.....",
+    "............",
 };
+static const Bitmap ic_iron = {ic_iron_rows, 12, 14};
 
-static const uint8_t ic_iron[8] = {
-    0x01, 0x03, 0x06, 0x0C, 0x1C, 0x38, 0x70, 0xE0
+static const char *const ic_power_rows[] = {
+    ".....XX.....",
+    "....XXXX....",
+    "....X..X....",
+    "...X....X...",
+    "..XX....XX..",
+    ".XX......XX.",
+    ".XX......XX.",
+    ".XX......XX.",
+    "..XX....XX..",
+    "...X....X...",
+    "....XXXX....",
+    "............",
+    "............",
+    "............",
 };
+static const Bitmap ic_power = {ic_power_rows, 12, 14};
 
-/* Второй кадр пламени — мерцание при нагреве. */
-static const uint8_t ic_flame2[8] = {
-    0x04, 0x0E, 0x1E, 0x3C, 0x3E, 0x1E, 0x1C, 0x08
+static const char *const ic_hourglass_rows[] = {
+    ".XXXXXXXXXX.",
+    "..XX....XX..",
+    "...X....X...",
+    "....X..X....",
+    ".....XX.....",
+    ".....XX.....",
+    "....XXXX....",
+    "...X....X...",
+    "..XX....XX..",
+    ".XXXXXXXXXX.",
+    "............",
+    "............",
+    "............",
+    "............",
 };
+static const Bitmap ic_hourglass = {ic_hourglass_rows, 12, 14};
 
-/* Маленькое пламя — малая мощность нагрева. */
-static const uint8_t ic_flame_small[8] = {
-    0x00, 0x08, 0x1C, 0x3E, 0x3E, 0x1C, 0x08, 0x00
+static const char *const ic_warn_rows[] = {
+    ".....XX.....",
+    "....XXXX....",
+    "....X..X....",
+    "...X.XX.X...",
+    "..XX.XX.XX..",
+    "..X..XX..X..",
+    ".XX..XX..XX.",
+    ".X...XX...X.",
+    ".XXXXXXXXXX.",
+    "XX........XX",
+    "............",
+    "............",
+    "............",
+    "............",
 };
+static const Bitmap ic_warn = {ic_warn_rows, 12, 14};
 
-/* Датчик вибрации: точка и расходящиеся «волны» — 3 фазы анимации. */
-static const uint8_t ic_vibro0[8] = {
-    0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00
+static const char *const ic_flame_big_rows[] = {
+    ".......X....",
+    "......XX....",
+    ".....XXX....",
+    "....XXXXX...",
+    "....XXXXXX..",
+    "...XXXXXXX..",
+    "...XXXXXXXX.",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "...XXXXXX...",
+    "....XXXX....",
+    ".....XX.....",
+    "............",
 };
-static const uint8_t ic_vibro1[8] = {
-    0x00, 0x00, 0x24, 0x18, 0x18, 0x24, 0x00, 0x00
+static const Bitmap ic_flame_big = {ic_flame_big_rows, 12, 14};
+
+static const char *const ic_flame_big2_rows[] = {
+    "....X.......",
+    "...XX.......",
+    "...XXX.X....",
+    "...XXXXX....",
+    "...XXXXXX...",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "...XXXXXX...",
+    "....XXXX....",
+    ".....XX.....",
+    "............",
 };
-static const uint8_t ic_vibro2[8] = {
-    0x00, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x00
+static const Bitmap ic_flame_big2 = {ic_flame_big2_rows, 12, 14};
+
+static const char *const ic_flame_small_rows[] = {
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "..XXXXXXXX..",
+    "....XXXX....",
+    "....XXXX....",
+    ".....XX.....",
+    "............",
+    "............",
+    "............",
 };
+static const Bitmap ic_flame_small = {ic_flame_small_rows, 12, 14};
+
+static const char *const ic_check_rows[] = {
+    "............",
+    "............",
+    "..........XX",
+    ".........XXX",
+    "........XXXX",
+    ".XX....XXX..",
+    "..XXX.XXX...",
+    "....XXXX....",
+    ".....XX.....",
+    ".....XX.....",
+    "............",
+    "............",
+    "............",
+    "............",
+};
+static const Bitmap ic_check = {ic_check_rows, 12, 14};
+
+static const char *const ic_bolt_rows[] = {
+    "......XXX...",
+    ".....XXXX...",
+    "....XXXX....",
+    "....XXXXX...",
+    "....XXXX....",
+    "...XXXX.....",
+    "..XXXX......",
+    "..XXXX......",
+    ".XXXX.......",
+    ".XXX........",
+    "..XX........",
+    "............",
+    "............",
+    "............",
+};
+static const Bitmap ic_bolt = {ic_bolt_rows, 12, 14};
+
+static const char *const ic_flame_splash_rows[] = {
+    ".......XX.........",
+    "......XXXX........",
+    ".....XXXXXX..X....",
+    ".....XXXXXXXXX....",
+    "....XXXXXXXXXX....",
+    "....XXXXXXXXXX....",
+    "...XXXXXXXXXXXX...",
+    "...XXXXXXXXXXXX...",
+    "..XXXXXXXXXXXXXX..",
+    "..XXXXXXXXXXXXXX..",
+    "..XXXXXXXXXXXXXX..",
+    "...XXXXXXXXXXXX...",
+    "....XXXXXXXXXX....",
+    "....XXXXXXXXXX....",
+    ".....XXXXXXXX.....",
+    ".....XXXXXXXX.....",
+    "......XXXXXX......",
+    "......XXXXXX......",
+    ".......XXXX.......",
+    ".......XXXX.......",
+    "........XX........",
+    "........XX........",
+};
+static const Bitmap ic_flame_splash = {ic_flame_splash_rows, 18, 22};

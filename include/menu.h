@@ -1,8 +1,10 @@
 #pragma once
 #include <Arduino.h>
+#include "ui_draw.h"
 
 typedef enum {
-    SCREEN_MAIN = 0,
+    SCREEN_SPLASH = 0,
+    SCREEN_MAIN,
     SCREEN_SETTINGS,
     SCREEN_SET_TEMP,
     SCREEN_SLEEP_CFG,
@@ -13,6 +15,27 @@ typedef enum {
     SCREEN_ABOUT,
     SCREEN_COUNT
 } Screen_t;
+
+// Вид строки списка по макету (две строки на экране, высота 16).
+enum ListKind : uint8_t {
+    LIST_TEXT = 0,    // подпись + текстовое значение
+    LIST_TOGGLE,      // подпись + графический тумблер
+    LIST_HOLD         // подпись + «УДЕРЖ», прогресс при удержании
+};
+
+struct ListRow {
+    const Bitmap *icon;
+    const char *label;
+    const char *value;   // текстовое значение (для LIST_TEXT/LIST_HOLD)
+    uint8_t kind;
+};
+
+// Прокрутка крупного числа («одометр»)
+struct RollState {
+    int from;
+    int to;
+    uint32_t startMs;
+};
 
 class Menu {
 public:
@@ -35,6 +58,7 @@ public:
     void setReached(bool r) { reached = r; }
 
 private:
+    void drawSplash();
     void drawMainScreen();
     void drawSettingsMenu();
     void drawSetTempScreen();
@@ -43,9 +67,16 @@ private:
     void drawCalibrationScreen();
     void drawBrightScreen();
     void drawAboutScreen();
+    void drawEditor(const Bitmap &icon, const char *label, int value,
+                    const char *unit, int barMin, int barMax,
+                    const char *labelRight);
+    void drawList(uint8_t listId, const ListRow *rows, uint8_t total,
+                  uint8_t cursor);
     void handleButtons();
     void beep();
-    void go(Screen_t s);
+    void go(Screen_t s, bool forward = true);
+    void captureTransOld();
+    int editValue() const;
 
     Screen_t currentScreen;
     uint8_t menuCursor;
@@ -73,13 +104,44 @@ private:
     uint8_t sleepField;
     int16_t editSleepValue;
 
-    // Анимации
-    uint32_t screenMs;       // начало перехода между экранами
-    int16_t  hl;             // позиция подсветки (в 1/4 px)
-    uint8_t  hlFirst;        // первая видимая строка, к которой привязан hl
-    int16_t  shownTemp;      // плавно «догоняющая» температура
-    int16_t  shownEdit;      // плавно «догоняющее» значение редактора
-    uint32_t popMs;          // вспышка изменённого значения
+    // Заставка
+    uint32_t splashStartMs;
+
+    // Переход между экранами (слайд): снимки старого/нового кадра
+    // в буфере U8g2 (512 байт), сдвиг — по колонкам внутри страниц.
+    Screen_t transFrom;
+    uint32_t transStartMs;
+    bool transForward;
+    bool transCaptured;
+    uint8_t transOld[512];
+    uint8_t transNew[512];
+
+    // Анимация списка: скольжение подсветки и прокрутка строк
+    uint8_t animListId;
+    uint8_t animCursor;
+    uint8_t animFirst;
+    uint32_t animStartMs;
+    int16_t animFromFirst4;  // первая строка *4 в начале анимации
+    int16_t animFromHlY4;    // Y подсветки *4 в начале анимации
+
+    // Тумблер звука
+    bool toggleFrom;
+    uint32_t toggleStartMs;
+
+    // Удержание «СБРОС»
+    bool holdActive;
+    uint32_t holdStartMs;
+
+    // Плавная температура главного экрана и прокрутки цифр
+    int16_t shownTemp;
+    RollState rollTemp;
+    RollState rollEdit;
+    Screen_t editRollScreen;   // для какого экрана инициализирована rollEdit
+
+    // Достижение уставки («поп» галочки) и подчёркивание SET
+    bool wasReached;
+    uint32_t reachedStartMs;
+    uint32_t lastSetChangeMs;
 
     // Цель меняется кнопками на главном экране: значение применяется сразу,
     // а EEPROM пишется один раз после паузы (чтобы не изнашивать память).
