@@ -5,9 +5,11 @@
 Buttons buttons;
 
 Buttons::Buttons() {
-    btn[BTN_ID_UP].pin    = PIN_BTN1;   // PB4
-    btn[BTN_ID_DOWN].pin  = PIN_BTN2;   // PB8
-    btn[BTN_ID_ENTER].pin = PIN_BTN3;   // PB9
+    // Кнопка 1 (PB4) — «меньше» (DOWN), кнопка 2 (PB8) — «больше» (UP),
+    // кнопка 3 (PB9) — Enter/Menu. Вся логика UI работает с UP/DOWN.
+    btn[BTN_ID_UP].pin    = PIN_BTN2;   // PB8, кнопка 2: больше / +
+    btn[BTN_ID_DOWN].pin  = PIN_BTN1;   // PB4, кнопка 1: меньше / -
+    btn[BTN_ID_ENTER].pin = PIN_BTN3;   // PB9, кнопка 3: Enter/Menu
 }
 
 void Buttons::begin() {

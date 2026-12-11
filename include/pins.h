@@ -2,9 +2,9 @@
 #include <Arduino.h>
 
 // === Кнопки (при нажатии подают +3.3V через общий резистор 1кОм) ===
-#define PIN_BTN1        PB4     // Вверх / +
-#define PIN_BTN2        PB8     // Вниз / -
-#define PIN_BTN3        PB9     // Enter / Menu
+#define PIN_BTN1        PB4     // Кнопка 1: меньше / -
+#define PIN_BTN2        PB8     // Кнопка 2: больше / +
+#define PIN_BTN3        PB9     // Кнопка 3: Enter / Menu
 
 // === Датчик вибрации (замыкается на GND при вибрации) ===
 #define PIN_VIBRO       PA15    // LOW = вибрация (паяльник в руке)

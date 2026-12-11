@@ -38,10 +38,10 @@ bool overTemp = false;
 bool tempReached = false;
 
 // Датчик вибрации: активность и «уровень» 0..3 для анимации волн.
-uint8_t vibroLevel = 0;
+// Полярность покоя определяется калибровкой при старте (см. updateVibro):
+// уровень пина в покое запоминается, активным считается отклонение от него.
 bool vibroActive = false;
-uint32_t lastVibroMs = 0;
-uint8_t vibroHist = 0;
+uint32_t lastVibroActiveMs = 0;   // момент последнего активного отсчёта
 
 /*
  * АЦП -> температура. Используются только точки, откалиброванные по
@@ -178,31 +178,53 @@ void measureAll() {
 }
 
 /*
- * Датчик вибрации PA15 (замыкается на GND при движении).
+ * Датчик вибрации PA15. Полярность покоя определяется калибровкой
+ * при старте: первые ~0.8 с (паяльник неподвижен) запоминается уровень
+ * покоя, активным считается отклонение от него. Без этого при покое
+ * LOW индикатор был постоянно активен.
  * vibroActive — «паяльник в руке» для автомата состояний,
- * vibroLevel 0..3 — для анимации волн на главном экране.
+ * уровень 0..3 для волн — по времени с последнего отклонения.
  */
 void updateVibro() {
-    // Фильтр: выборка раз в 5 мс, окно 8 отсчётов = 40 мс.
+    // Выборка раз в 5 мс.
     static uint32_t lastSampleMs = 0;
+    static uint32_t calStartMs = 0;
+    static uint32_t calHigh = 0;
+    static uint32_t calTotal = 0;
+    static bool calibrated = false;
+    static bool restHigh = true;    // уровень покоя: true = HIGH
+
     uint32_t now = millis();
     if (now - lastSampleMs < 5) return;
     lastSampleMs = now;
 
-    bool raw = (digitalRead(PIN_VIBRO) == LOW);
+    bool high = (digitalRead(PIN_VIBRO) == HIGH);
 
-    vibroHist = (uint8_t)((vibroHist << 1) | (raw ? 1 : 0));
-    vibroActive = (vibroHist != 0);
-
-    if (raw) {
-        vibroLevel = 3;
-        lastVibroMs = now;
-    } else if ((now - lastVibroMs) >= 1200) {
-        lastVibroMs = now;
-        if (vibroLevel) vibroLevel--;
+    if (!calibrated) {
+        if (calStartMs == 0) calStartMs = now;
+        calTotal++;
+        if (high) calHigh++;
+        if (now - calStartMs >= 800) {
+            restHigh = (calHigh * 2 >= calTotal);
+            calibrated = true;
+            // Сразу «давно неактивен»: иначе после старта ~1.8 с тлели бы волны.
+            lastVibroActiveMs = now - 2000;
+        }
+        vibroActive = false;
+        menu.setVibro(0);
+        return;
     }
 
-    menu.setVibro(vibroLevel);
+    if (high != restHigh) {
+        lastVibroActiveMs = now;
+    }
+
+    uint32_t idleMs = now - lastVibroActiveMs;
+    vibroActive = idleMs < 250;
+
+    uint8_t level = (idleMs < 400) ? 3 : (idleMs < 1000) ? 2
+                  : (idleMs < 1800) ? 1 : 0;
+    menu.setVibro(level);
 }
 
 void beep(uint16_t freq = BUZZER_FREQ_HZ, uint16_t ms = BUZZER_BEEP_MS) {
