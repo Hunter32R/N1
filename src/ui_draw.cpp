@@ -354,8 +354,8 @@ int drawValueText(U8G2 &u8, int x, int ybase, const char *s,
 
     int pen = drawText(u8, x, ybase, before, font, color);
 
-    // кольцо градуса 3x3, верх на уровне верха заглавных букв (базовая-9)
-    int gy = ybase - 9;
+    // кольцо градуса 3x3, верх на уровне верха заглавных букв
+    int gy = ybase - ((font == u8g2_font_9x15_t_cyrillic) ? 12 : 9);
     u8.setDrawColor(color);
     u8.drawFrame(pen + 1, gy, 3, 3);
     u8.setDrawColor(1);
@@ -392,22 +392,26 @@ void drawTextSplit(U8G2 &u8, int x, int ybase, const char *s,
 }
 
 static void drawBigDigit(U8G2 &u8, int x, int y, int digit, int dy,
-                         uint8_t color) {
+                         uint8_t color, int scale) {
     if (digit < 0 || digit > 10) return;   // 10 — '-'
     const char *const *g = BIG_GLYPHS[digit];
+    const int clipH = 14 * scale;          // 13 строк глифа + 1 запасная
     u8.setDrawColor(color);
-    for (int r = 0; r < BIG_H; r++) {
-        int yy = y + r + dy;
-        if (yy < y || yy >= y + BIG_H) continue;
+    for (int r = 0; r < 13; r++) {
+        int yy = y + r * scale + dy;
+        if (yy < y || yy + scale > y + clipH) continue;
         for (int cix = 0; cix < BIG_W; cix++) {
-            if (g[r][cix] == 'X') u8.drawPixel(x + cix, yy);
+            if (g[r][cix] == 'X') {
+                if (scale == 1) u8.drawPixel(x + cix, yy);
+                else u8.drawBox(x + cix * scale, yy, scale, scale);
+            }
         }
     }
     u8.setDrawColor(1);
 }
 
 int drawBigNumber(U8G2 &u8, int value, int x, int y,
-                  int oldValue, float prog, uint8_t color) {
+                  int oldValue, float prog, uint8_t color, int scale) {
     char snew[8], sold[8];
     if (value < 0) {
         strcpy(snew, "---");
@@ -416,7 +420,8 @@ int drawBigNumber(U8G2 &u8, int value, int x, int y,
         snprintf(snew, sizeof(snew), "%d", value);
     }
     int len = (int)strlen(snew);
-    int x0 = x + (3 - len) * BIG_PITCH;
+    const int pitch = 12 * scale;
+    int x0 = x + (3 - len) * pitch;
 
     if (oldValue < 0) {
         strcpy(sold, "---");
@@ -435,25 +440,26 @@ int drawBigNumber(U8G2 &u8, int value, int x, int y,
     bool rolling = (oldValue >= 0 || value < 0) && prog < 1.0f;
     bool inc = false;
     if (value >= 0 && oldValue >= 0) inc = value > oldValue;
+    const int cellH = 14 * scale;
 
     for (int i = 0; i < len; i++) {
-        int dx = x0 + i * BIG_PITCH;
+        int dx = x0 + i * pitch;
         char cn = snew[i], co = oldpad[i];
         int dn = (cn == '-') ? 10 : (cn - '0');
         int don = (co == ' ') ? -1 : ((co == '-') ? 10 : (co - '0'));
         if (rolling && cn != co) {
             if (inc) {
-                drawBigDigit(u8, dx, y, don, (int)(-prog * BIG_H + 0.5f), color);
-                drawBigDigit(u8, dx, y, dn, (int)((1.0f - prog) * BIG_H + 0.5f), color);
+                drawBigDigit(u8, dx, y, don, (int)(-prog * cellH + 0.5f), color, scale);
+                drawBigDigit(u8, dx, y, dn, (int)((1.0f - prog) * cellH + 0.5f), color, scale);
             } else {
-                drawBigDigit(u8, dx, y, don, (int)(prog * BIG_H + 0.5f), color);
-                drawBigDigit(u8, dx, y, dn, (int)(-(1.0f - prog) * BIG_H + 0.5f), color);
+                drawBigDigit(u8, dx, y, don, (int)(prog * cellH + 0.5f), color, scale);
+                drawBigDigit(u8, dx, y, dn, (int)(-(1.0f - prog) * cellH + 0.5f), color, scale);
             }
         } else {
-            drawBigDigit(u8, dx, y, dn, 0, color);
+            drawBigDigit(u8, dx, y, dn, 0, color, scale);
         }
     }
-    return x0 + len * BIG_PITCH - 2;
+    return x0 + len * pitch - 2 * scale;
 }
 
 void drawBigGlyph(U8G2 &u8, char ch, int x, int y, uint8_t color) {

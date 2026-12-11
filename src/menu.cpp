@@ -679,12 +679,12 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             if (fw > 0) u8.drawBox(0, y, fw, 16);
             u8.setDrawColor(1);
             drawBitmapSplit(u8, 1, y + 1, *row.icon, fw, 0, 1);
-            drawTextSplit(u8, 16, y + 13, row.label,
-                          u8g2_font_7x13_t_cyrillic, fw, 0, 1);
-            u8.setFont(u8g2_font_7x13_t_cyrillic);
+            drawTextSplit(u8, 16, y + 14, row.label,
+                          u8g2_font_9x15_t_cyrillic, fw, 0, 1);
+            u8.setFont(u8g2_font_9x15_t_cyrillic);
             int vx = 114 - u8.getUTF8Width(row.value);
-            drawTextSplit(u8, vx, y + 13, row.value,
-                          u8g2_font_7x13_t_cyrillic, fw, 0, 1);
+            drawTextSplit(u8, vx, y + 14, row.value,
+                          u8g2_font_9x15_t_cyrillic, fw, 0, 1);
             continue;
         }
 
@@ -692,7 +692,7 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
         {
             // Подпись влево, значение вправо, зазор между ними >= 8 px.
             // Не влезает — подпись бежит туда-сюда в своей зоне (прокрутка).
-            const uint8_t *font = u8g2_font_7x13_t_cyrillic;
+            const uint8_t *font = u8g2_font_9x15_t_cyrillic;
             int zoneX = (row.kind == LIST_TOGGLE)
                             ? 98
                             : 114 - valueTextWidth(row.value, font, u8);
@@ -700,14 +700,14 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.setFont(font);
             int labelW = u8.getUTF8Width(row.label);
             if (labelW <= avail) {
-                drawText(u8, 16, y + 13, row.label, font, fg);
+                drawText(u8, 16, y + 14, row.label, font, fg);
             } else {
                 int off = marqueeOffset(labelW - avail, now);
                 int cy0 = y < 0 ? 0 : y;
                 int cy1 = y + 15 > 31 ? 31 : y + 15;
                 u8.setClipWindow(16, (uint8_t)cy0, (uint8_t)(zoneX - 9),
                                  (uint8_t)cy1);
-                drawText(u8, 16 - off, y + 13, row.label, font, fg);
+                drawText(u8, 16 - off, y + 14, row.label, font, fg);
                 u8.setClipWindow(0, 0, 127, 31);
             }
         }
@@ -725,8 +725,8 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.drawBox(kx, ty + 1, 6, 7);
             u8.setDrawColor(1);
         } else {
-            drawValueTextR(u8, 114, y + 13, row.value,
-                           u8g2_font_7x13_t_cyrillic, fg);
+            drawValueTextR(u8, 114, y + 14, row.value,
+                           u8g2_font_9x15_t_cyrillic, fg);
         }
     }
 
@@ -830,7 +830,7 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     if (strlen(lab) > 5) {
         drawTextR(u8, UI_RIGHT, 10, lab, u8g2_font_6x13B_t_cyrillic, 1);
     } else {
-        drawTextR(u8, UI_RIGHT, 10, lab, u8g2_font_7x13_t_cyrillic, 1);
+        drawTextR(u8, UI_RIGHT, 13, lab, u8g2_font_9x15_t_cyrillic, 1);
     }
 
     // Полоса значения: заполнение слева, пустой остаток — только рамка.

@@ -299,22 +299,19 @@ static const char *const ic_check_rows[] = {
 static const Bitmap ic_check = {ic_check_rows, 12, 14};
 
 static const char *const ic_bolt_rows[] = {
-    "......XXX...",
-    ".....XXXX...",
-    "....XXXX....",
-    "....XXXXX...",
-    "....XXXX....",
-    "...XXXX.....",
-    "..XXXX......",
-    "..XXXX......",
-    ".XXXX.......",
-    ".XXX........",
-    "..XX........",
-    "............",
-    "............",
-    "............",
+    "....XXXX",
+    "...XXXX.",
+    "...XXX..",
+    "..XXXX..",
+    ".XXXX...",
+    ".XXX....",
+    "XXXXXXX.",
+    "..XXXX..",
+    "..XXX...",
+    ".XX.....",
+    "XX......",
 };
-static const Bitmap ic_bolt = {ic_bolt_rows, 12, 14};
+static const Bitmap ic_bolt = {ic_bolt_rows, 8, 11};
 
 static const char *const ic_flame_splash_rows[] = {
     ".......XX.........",

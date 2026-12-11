@@ -56,7 +56,7 @@ void drawTextSplit(U8G2 &u8, int x, int ybase, const char *s,
 // по высоте глифа (15 px). value<0 — прочерки «---».
 // Возвращает x за последним разрядом.
 int drawBigNumber(U8G2 &u8, int value, int x, int y,
-                  int oldValue, float prog, uint8_t color);
+                  int oldValue, float prog, uint8_t color, int scale = 1);
 
 // Символ «°C»: ромб-градус + буква C шрифтом 7x13, низ буквы
 // на базовой линии y+13.
