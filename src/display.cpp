@@ -10,11 +10,14 @@
  * Инициализация взята из спецификации панели (раздел 4.4, actual
  * application example), а не из универсального драйвера U8g2:
  *   mux 0x1F (1/32), display offset 0x10 (COM16..COM47),
- *   segment remap A0, COM scan C0, COM pins 0x10 (alternative),
+ *   segment remap A1, COM scan C8, COM pins 0x10 (alternative),
  *   page addressing mode (0x20 0x02), precharge 0x22, vcomh 0x30.
- * Спека даёт A1 + C8, но на этом модуле такая пара даёт изображение,
- * повёрнутое на 180 градусов (зеркально по обеим осям), поэтому
- * используются нормальные направления A0 + C0.
+ *
+ * Важно: на этой панели менять A1/C8 на A0/C0 нельзя — при прямом
+ * COM-сканировании активные COM0..31 не подключены к стеклу и экран
+ * полностью гаснет. Поэтому направления оставлены как в спеке (A1+C8),
+ * а вертикальное отражение, которое даёт эта пара, компенсируется
+ * программно при выводе кадра (строки идут в обратном порядке).
  * Универсальный init U8g2 (offset 0x00, COM 0x02, horizontal mode)
  * на этой панели показывает только половину строк и в перепутанном
  * порядке.
@@ -32,8 +35,8 @@ static const uint8_t display_init_seq[] = {
     U8X8_CA(0x0a8, 0x01f),          /* multiplex ratio = 1/32           */
     U8X8_CA(0x0ad, 0x040),          /* IREF selection                   */
     U8X8_CA(0x0d3, 0x010),          /* display offset: COM16..COM47     */
-    U8X8_C(0x0a0),                  /* segment remap: нормальное направление */
-    U8X8_C(0x0c0),                  /* COM scan: нормальное направление      */
+    U8X8_C(0x0a1),                  /* segment remap (как в рабочей версии) */
+    U8X8_C(0x0c8),                  /* COM scan: active COM16..COM47       */
     U8X8_C(0x0a6),                  /* normal display                   */
     U8X8_C(0x040),                  /* display start line 0             */
     U8X8_C(0x0a4),                  /* output RAM to display            */
@@ -78,17 +81,43 @@ void Display::clear() {
     u8g2.clearBuffer();
 }
 
+/* Бит-реверс байта: разворачивает 8 строк одной колонки. */
+static inline uint8_t reverseBits(uint8_t b) {
+    b = (uint8_t)(((b & 0xF0) >> 4) | ((b & 0x0F) << 4));
+    b = (uint8_t)(((b & 0xCC) >> 2) | ((b & 0x33) << 2));
+    b = (uint8_t)(((b & 0xAA) >> 1) | ((b & 0x55) << 1));
+    return b;
+}
+
 void Display::update() {
-    // Буфер U8g2: 4 страницы по 128 байт, байт = колонка, бит = строка.
-    // Сдвигаем кадр вправо на DISP_X_MARGIN и выводим вручную.
+    /*
+     * Буфер U8g2: 4 страницы по 128 байт, байт = колонка, бит = строка.
+     *
+     * Панель в режиме A1+C8 показывает RAM отражённой по вертикали
+     * (верх/низ), поэтому при выводе:
+     *   • страница берётся в обратном порядке (page <- 3-page);
+     *   • биты внутри байта реверсируются (строка 31-y).
+     * Порядок колонок не меняется — по горизонтали картинка верна.
+     *
+     * Пустые 6 колонок (DISP_X_MARGIN) остаются на левом краю —
+     * там, где панель повреждена.
+     */
     const uint8_t *src = u8g2.getBufferPtr();
+    uint8_t tmp[DISP_VISIBLE_W];
     uint8_t out[DISP_VISIBLE_W];
     u8x8_t *u8x8 = u8g2.getU8x8();
 
     for (uint8_t page = 0; page < DISP_VISIBLE_H / 8; page++) {
-        memset(out, 0, sizeof(out));
-        memcpy(out + DISP_X_MARGIN, src + page * DISP_VISIBLE_W,
+        // Кадр со сдвигом вправо (в буферных координатах).
+        memset(tmp, 0, sizeof(tmp));
+        memcpy(tmp + DISP_X_MARGIN,
+               src + (DISP_VISIBLE_H / 8 - 1 - page) * DISP_VISIBLE_W,
                DISP_CONTENT_W);
+
+        // Вертикальный флип: реверс бит в каждой колонке.
+        for (uint16_t i = 0; i < DISP_VISIBLE_W; i++) {
+            out[i] = reverseBits(tmp[i]);
+        }
 
         u8x8_cad_StartTransfer(u8x8);
         u8x8_cad_SendCmd(u8x8, 0x010);          // column address high = 0

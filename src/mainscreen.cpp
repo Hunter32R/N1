@@ -89,7 +89,7 @@ static const char *const BIG[10][8] = {
     {".XXXXXX.", "XX....XX", "XX....XX", ".XXXXXX.", "XX....XX", "XX....XX", "XX....XX", ".XXXXXX."}, // 8
     {".XXXXXX.", "XX....XX", "XX....XX", ".XXXXXXX", "......XX", ".....XX.", "....XX..", ".XXXX..."}, // 9
 };
-static const char *const BIG_DASH[8] = {"........", "........", "........", ".XXXXXX.", ".XXXXXX.", "........", "........", "........"};
+static const char *const BIG_DASH[8] = {"........", "........", "........", "........", ".XXXXXX.", "........", "........", "........"};
 
 /* 8x8 -> 8x16: каждая строка рисуется дважды. */
 static void drawTallGlyph(PixelFn px, void *ctx, int x, int y,
