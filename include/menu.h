@@ -27,6 +27,7 @@ public:
     void setVoltage(float v) { voltage = v; }
     void setSleeping(bool s) { sleeping = s; }
     void setHeatingOn(bool h) { heatingOn = h; }
+    void setMode(uint8_t m) { mode = m; }          // MainMode из mainscreen.h
 
 private:
     void drawMainScreen();
@@ -50,6 +51,7 @@ private:
     float voltage;
     bool sleeping;
     bool heatingOn;
+    uint8_t mode;
 
     int16_t editTemp;
     int16_t editSleepTemp;

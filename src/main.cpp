@@ -7,6 +7,7 @@
 #include "heater.h"
 #include "pid.h"
 #include "menu.h"
+#include "mainscreen.h"
 #include "icons.h"
 
 typedef enum {
@@ -357,6 +358,12 @@ void loop() {
         lastDisplayMs = now;
         menu.setTargetTemp(settings.data.targetTemp);
         menu.setSleeping(systemState == STATE_SLEEP);
+        switch (systemState) {
+            case STATE_HEATING: menu.setMode(MODE_SOLDER); break;
+            case STATE_SLEEP:   menu.setMode(MODE_SLEEP);  break;
+            case STATE_IDLE:    menu.setMode(MODE_IDLE);   break;
+            default:            menu.setMode(MODE_OFF);    break;
+        }
         menu.update();
         menu.draw();
     }

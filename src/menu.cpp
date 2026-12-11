@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "mainscreen.h"
 #include "display.h"
 #include "buttons.h"
 #include "settings.h"
@@ -106,6 +107,7 @@ static void editScreen(U8G2 &u8, const uint8_t *ic, const char *label,
 /* ─────────────────────────── класс ─────────────────────────── */
 
 Menu::Menu() {
+    mode = 0;
     currentScreen = SCREEN_MAIN;
     menuCursor = 0;
     calPointIndex = 0;
@@ -443,43 +445,24 @@ void Menu::draw() {
 
 /* ─────────────────────────── экраны ─────────────────────────── */
 
+static void u8Pixel(void *ctx, int x, int y) {
+    ((U8G2 *)ctx)->drawPixel(x, y);
+}
+
+// Главный экран как в оригинальной прошивке (см. mainscreen.cpp).
 void Menu::drawMainScreen() {
     auto& u8 = display.getU8g2();
-    char buf[24];
 
-    // Иконка состояния: нагрев / сон / готов
-    const uint8_t *st = heatingOn ? ic_flame : (sleeping ? ic_moon : ic_check);
-    drawIcon(u8, 0, 0, st, 1);
+    MainScreenData d;
+    d.temp    = currentTemp;
+    d.target  = sleeping ? settings.data.sleepTemp : targetTemp;
+    d.mode    = mode;
+    d.voltage = voltage;
+    // мощность на нагревателе: доля ШИМ * U^2 / R
+    d.watts   = (int)((power / 100.0f) * voltage * voltage / HEATER_OHMS + 0.5f);
 
-    // Текущая температура — крупно
-    if (currentTemp < 10) snprintf(buf, sizeof(buf), "--");
-    else                  snprintf(buf, sizeof(buf), "%d", (int)(currentTemp + 0.5f));
-
-    u8.setFont(u8g2_font_7x13_t_cyrillic);
-    u8.drawUTF8(10, 13, buf);
-    uint8_t tw = (uint8_t)u8.getUTF8Width(buf);
-
-    u8.drawBox(10 + tw + 1, 4, 2, 2);          // градус
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(10 + tw + 4, 13, "C");
-
-    // Цель справа сверху
-    int16_t shownTarget = sleeping ? settings.data.sleepTemp : targetTemp;
-    snprintf(buf, sizeof(buf), "ЦЕЛЬ %d", (int)shownTarget);
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(buf), 7, buf);
-
-    // Мощность: полоса + проценты
-    const uint8_t bx = 40;
-    const uint8_t by = 11;
-    const uint8_t bh = 4;
-    snprintf(buf, sizeof(buf), "%d%%", power);
-    uint8_t vw = (uint8_t)u8.getUTF8Width(buf);
-    uint8_t vx = DISP_TEXT_RIGHT - vw;
-    uint8_t bw = (vx > bx + 10) ? (uint8_t)(vx - 3 - bx) : 8;
-
-    drawBar(u8, bx, by, bw, bh, power);
-    u8.drawUTF8(vx, 15, buf);
+    U8G2 *base = &u8;
+    renderMainScreen(d, u8Pixel, base);
 }
 
 void Menu::drawSettingsMenu() {
