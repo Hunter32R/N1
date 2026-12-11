@@ -69,7 +69,7 @@ private:
     void drawAboutScreen();
     void drawEditor(const Bitmap &icon, const char *label, int value,
                     const char *unit, int barMin, int barMax,
-                    const char *labelRight);
+                    const char *labelRight, RollState *roll = nullptr);
     void drawList(uint8_t listId, const ListRow *rows, uint8_t total,
                   uint8_t cursor);
     void handleButtons();

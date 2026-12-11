@@ -18,11 +18,6 @@ extern uint16_t adcTempRaw;
 
 /* ─────────────────────────── помощники ─────────────────────────── */
 
-static void fmtTime(char *buf, size_t n, uint16_t sec) {
-    if (sec >= 3600)    snprintf(buf, n, "%dч", (int)(sec / 3600));
-    else if (sec >= 60) snprintf(buf, n, "%dм", (int)(sec / 60));
-    else                snprintf(buf, n, "%dс", (int)sec);
-}
 
 static int16_t approachI(int16_t v, int16_t target, int16_t step) {
     if (v < target) { v += step; if (v > target) v = target; }
@@ -565,7 +560,7 @@ void Menu::drawSplash() {
         }
     }
     if (t >= 900) {
-        drawTextR(u8, UI_RIGHT, 11, "v" FW_VERSION,
+        drawTextR(u8, UI_RIGHT, 11, FW_VERSION,
                   u8g2_font_7x13_t_cyrillic, 1);
     }
 
@@ -583,21 +578,18 @@ void Menu::drawMainScreen() {
     auto &u8 = display.getU8g2();
     uint32_t now = millis();
 
-    // Пока идёт регулировка, по центру — уставка с прокруткой цифр,
-    // иначе текущая температура (см. update()).
-    bool showSet = showSetpointNow;
+    // Пока идёт регулировка, главный экран показывает редактор уставки —
+    // точно такой же, как в меню (см. update() про окно и удержание).
+    if (showSetpointNow) {
+        drawEditor(ic_thermo, "ЦЕЛЬ", targetTemp, "",
+                   TEMP_MIN, TEMP_MAX, nullptr, &rollSet);
+        return;
+    }
 
     MainScreenData d;
-    if (showSet) {
-        d.tempShown = rollSet.to;
-        d.rollFrom = rollSet.from;
-        d.rollProg = rollProgress(rollSet, now);
-    } else {
-        d.tempShown = shownTemp;
-        d.rollFrom = rollTemp.from;
-        d.rollProg = rollProgress(rollTemp, now);
-    }
-    d.showSetpoint = showSet;
+    d.tempShown = shownTemp;
+    d.rollFrom = rollTemp.from;
+    d.rollProg = rollProgress(rollTemp, now);
     d.mode    = mode;
     d.voltage = voltage;
     d.current = current;
@@ -744,25 +736,25 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
 
 void Menu::drawSettingsMenu() {
     char vals[7][16];
-    snprintf(vals[0], sizeof(vals[0]), "%d°>", (int)targetTemp);
-    snprintf(vals[1], sizeof(vals[1]), "%d°>", (int)settings.data.sleepTemp);
+    snprintf(vals[0], sizeof(vals[0]), "%d>", (int)targetTemp);
+    snprintf(vals[1], sizeof(vals[1]), "%d>", (int)settings.data.sleepTemp);
     uint8_t ncal = 0;
     for (uint8_t k = 0; k < 3; k++) {
         if (settings.data.calMask & (1 << k)) ncal++;
     }
     snprintf(vals[2], sizeof(vals[2]), "%d/3>", (int)ncal);
-    snprintf(vals[3], sizeof(vals[3]), "%d%%>",
+    snprintf(vals[3], sizeof(vals[3]), "%d>",
              (int)((uint16_t)settings.data.brightness * 100 / 255));
-    snprintf(vals[6], sizeof(vals[6]), "v%s>", FW_VERSION);
+    snprintf(vals[6], sizeof(vals[6]), "%s>", FW_VERSION);
 
     const ListRow rows[7] = {
-        {&ic_thermo, "ТЕМП", vals[0], LIST_TEXT},
+        {&ic_thermo, "ТЕМПЕРАТУРА", vals[0], LIST_TEXT},
         {&ic_moon, "СОН", vals[1], LIST_TEXT},
-        {&ic_target, "КАЛИБР", vals[2], LIST_TEXT},
+        {&ic_target, "КАЛИБРОВКА", vals[2], LIST_TEXT},
         {&ic_sun, "ЯРКОСТЬ", vals[3], LIST_TEXT},
         {settings.data.buzzerEnabled ? &ic_sound_on : &ic_sound_off,
          "ЗВУК", "", LIST_TOGGLE},
-        {&ic_trash, "СБРОС", "УДЕРЖ", LIST_HOLD},
+        {&ic_trash, "СБРОС", "ДЕРЖИ", LIST_HOLD},
         {&ic_chip, "СБОРКА", vals[6], LIST_TEXT},
     };
     drawList(0, rows, 7, menuCursor);
@@ -807,15 +799,16 @@ static void drawTriDn(U8G2 &u8, int x, int y, bool filled) {
 
 void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
                       const char *unit, int barMin, int barMax,
-                      const char *labelRight) {
+                      const char *labelRight, RollState *roll) {
     auto &u8 = display.getU8g2();
     uint32_t now = millis();
 
     drawBitmap(u8, 1, 11, icon, 1);
 
+    RollState &rollRef = roll ? *roll : rollEdit;
     // Поле из трёх разрядов: правый край 64, выравнивание внутри — в drawBigNumber.
-    drawBigNumber(u8, rollEdit.to, 30, 11, rollEdit.from,
-                  rollProgress(rollEdit, now), 1);
+    drawBigNumber(u8, rollRef.to, 30, 11, rollRef.from,
+                  rollProgress(rollRef, now), 1);
 
     if (unit[0] == 'C' && unit[1] == '\0') {
         drawDegreeC(u8, 68, 13, 1);
@@ -827,11 +820,7 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     }
 
     const char *lab = labelRight ? labelRight : label;
-    if (strlen(lab) > 5) {
-        drawTextR(u8, UI_RIGHT, 10, lab, u8g2_font_6x13B_t_cyrillic, 1);
-    } else {
-        drawTextR(u8, UI_RIGHT, 13, lab, u8g2_font_9x15_t_cyrillic, 1);
-    }
+    drawTextR(u8, UI_RIGHT, 10, lab, u8g2_font_7x13_t_cyrillic, 1);
 
     // Полоса значения: заполнение слева, пустой остаток — только рамка.
     const int bx = 80, by = 15, bw = UI_RIGHT - bx;
@@ -853,30 +842,26 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
 }
 
 void Menu::drawSetTempScreen() {
-    drawEditor(ic_thermo, "ЦЕЛЬ", editTemp, "C", TEMP_MIN, TEMP_MAX, nullptr);
+    drawEditor(ic_thermo, "ЦЕЛЬ", editTemp, "", TEMP_MIN, TEMP_MAX, nullptr);
 }
 
 void Menu::drawSleepCfgScreen() {
-    char vals[3][16];
-    snprintf(vals[0], sizeof(vals[0]), "%d°>", (int)editSleepTemp);
-    fmtTime(vals[1], sizeof(vals[1]), editSleepTimeout);
-    char tmp[16];
-    fmtTime(tmp, sizeof(tmp), editSleepTimeout);
-    snprintf(vals[1], sizeof(vals[1]), "%s>", tmp);
-    fmtTime(tmp, sizeof(tmp), editOffTimeout);
-    snprintf(vals[2], sizeof(vals[2]), "%s>", tmp);
+    char vals[3][20];
+    snprintf(vals[0], sizeof(vals[0]), "%d>", (int)editSleepTemp);
+    snprintf(vals[1], sizeof(vals[1]), "%dМИНУТ>", (int)(editSleepTimeout / 60));
+    snprintf(vals[2], sizeof(vals[2]), "%dМИНУТ>", (int)(editOffTimeout / 60));
 
     const ListRow rows[3] = {
-        {&ic_thermo, "ТЕМП", vals[0], LIST_TEXT},
+        {&ic_thermo, "ТЕМПЕРАТУРА", vals[0], LIST_TEXT},
         {&ic_moon, "СОН", vals[1], LIST_TEXT},
-        {&ic_power, "ВЫКЛ", vals[2], LIST_TEXT},
+        {&ic_power, "ВЫКЛЮЧЕНИЕ", vals[2], LIST_TEXT},
     };
     drawList(1, rows, 3, menuCursor);
 }
 
 void Menu::drawSleepEditScreen() {
-    static const char *labels[] = {"ТЕМП", "СОН", "ВЫКЛ"};
-    static const char *units[] = {"C", "м", "м"};
+    static const char *labels[] = {"ТЕМПЕРАТУРА", "СОН", "ВЫКЛЮЧЕНИЕ"};
+    static const char *units[] = {"", "", ""};
     static const Bitmap *icons[] = {&ic_thermo, &ic_moon, &ic_power};
     static const int barMins[] = {50, 1, 1};
     static const int barMaxs[] = {300, 30, 60};
@@ -892,9 +877,9 @@ void Menu::drawCalibrationScreen() {
 
     if (currentScreen == SCREEN_CAL_POINT) {
         char lab[16];
-        snprintf(lab, sizeof(lab), "T%d A%d", calPointIndex + 1,
+        snprintf(lab, sizeof(lab), "ТОЧКА%d %d", calPointIndex + 1,
                  (int)adcTempRaw);
-        drawEditor(ic_target, "", editCalTemp, "C", 20, 500, lab);
+        drawEditor(ic_target, "", editCalTemp, "", 20, 500, lab);
         return;
     }
 
@@ -903,7 +888,7 @@ void Menu::drawCalibrationScreen() {
     for (uint8_t i = 0; i < 3; i++) {
         snprintf(labs[i], sizeof(labs[i]), "ТОЧКА%d", i + 1);
         if (settings.data.calMask & (1 << i)) {
-            snprintf(vals[i], sizeof(vals[i]), "%d°>",
+            snprintf(vals[i], sizeof(vals[i]), "%d>",
                      (int)settings.data.calTemp[i]);
         } else {
             snprintf(vals[i], sizeof(vals[i]), "-->");
@@ -920,7 +905,7 @@ void Menu::drawCalibrationScreen() {
 
 void Menu::drawBrightScreen() {
     int pct = (int)((uint16_t)editBrightness * 100 / 255);
-    drawEditor(ic_sun, "ЯРК", pct, "%", 0, 100, nullptr);
+    drawEditor(ic_sun, "ЯРКОСТЬ", pct, "", 0, 100, nullptr);
 }
 
 void Menu::drawAboutScreen() {
@@ -929,11 +914,11 @@ void Menu::drawAboutScreen() {
 
     drawBitmap(u8, 1, 1, ic_chip, 1);
     drawText(u8, 15, 13, "ZT-N1", u8g2_font_7x13_t_cyrillic, 1);
-    drawTextR(u8, UI_RIGHT, 11, "v" FW_VERSION,
+    drawTextR(u8, UI_RIGHT, 11, FW_VERSION,
               u8g2_font_7x13_t_cyrillic, 1);
 
     drawBitmap(u8, 1, 17, ic_iron, 1);
     drawText(u8, 15, 29, "ПАЯЛЬНИК", u8g2_font_7x13_t_cyrillic, 1);
-    snprintf(buf, sizeof(buf), "%.1fВ", (double)voltage);
+    snprintf(buf, sizeof(buf), "%.1f", (double)voltage);
     drawTextR(u8, UI_RIGHT, 28, buf, u8g2_font_7x13_t_cyrillic, 1);
 }

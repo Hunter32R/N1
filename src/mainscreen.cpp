@@ -6,26 +6,22 @@
 void renderMainScreen(const MainScreenData &d, U8G2 &u8) {
     char buf[20];
 
-    /* ── слева сверху: молния + напряжение, ниже ток (шрифт 7x13) ── */
-    drawBitmap(u8, 0, 0, ic_bolt, 1);
+    /* ── слева сверху: только показания напряжения и тока, без значков
+     * и без сокращений (верхнее число — вольты, нижнее — амперы) ── */
     int volts = (int)(d.voltage + 0.5f);
     if (volts < 0) volts = 0;
-    snprintf(buf, sizeof(buf), "%dV", volts);
-    drawText(u8, 10, 9, buf, u8g2_font_7x13_t_cyrillic, 1);
+    snprintf(buf, sizeof(buf), "%d", volts);
+    drawText(u8, 1, 9, buf, u8g2_font_7x13_t_cyrillic, 1);
 
     float cur = d.current < 0.0f ? 0.0f : d.current;
-    snprintf(buf, sizeof(buf), "%.1fA", (double)cur);
+    snprintf(buf, sizeof(buf), "%.1f", (double)cur);
     drawText(u8, 1, 20, buf, u8g2_font_7x13_t_cyrillic, 1);
 
-    if (d.showSetpoint) {
-        /* ── установка: уставка крупно (x2) по центру, без лишнего ── */
-        drawBigNumber(u8, d.fault ? -1 : d.tempShown, 32, 1,
-                      d.rollFrom, d.rollProg, 1, 2);
-    } else {
+    {
         /* ── по центру: текущая температура ── */
         drawBigNumber(u8, d.fault ? -1 : d.tempShown, 34, 9,
                       d.rollFrom, d.rollProg, 1);
-        drawDegreeC(u8, 70, 11, 1);
+        // без °C: только сами цифры температуры
 
         /* ── иконка состояния справа от температуры ── */
         const int ix = 84, iy = 13;
@@ -111,10 +107,8 @@ void renderMainScreen(const MainScreenData &d, U8G2 &u8) {
     if (fillPower > 0) {
         int fw = (UI_W - 2) * fillPower / 100;
         if (fw > 0) u8.drawBox(1, 29, fw, 2);
-        if (!d.showSetpoint) {   // при установке цифры крупные — текст % не нужен
-            snprintf(buf, sizeof(buf), "%d%%", fillPower);
-            drawTextR(u8, UI_RIGHT, 26, buf, u8g2_font_7x13_t_cyrillic, 1);
-        }
+        snprintf(buf, sizeof(buf), "%d", fillPower);   // только число над шкалой
+        drawTextR(u8, UI_RIGHT, 26, buf, u8g2_font_7x13_t_cyrillic, 1);
     }
     u8.setDrawColor(1);
 }
