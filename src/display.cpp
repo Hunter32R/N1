@@ -7,17 +7,45 @@
 /*
  * Дисплей ZT-N1: OLED 128x32 на SSD1312 (панель TOX091TSWIG02 / NFP1312-33A).
  *
- * Используем штатный драйвер U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C:
- * его init-последовательность (mux 0x1F, 0xA1/0xC8, COM 0x02, vcomh 0x40)
- * побайтово совпадает с рабочей вендорской прошивкой и гарантированно
- * зажигает эту панель.
+ * Инициализация взята из спецификации панели (раздел 4.4, actual
+ * application example), а не из универсального драйвера U8g2:
+ *   mux 0x1F (1/32), display offset 0x10 (COM16..COM47),
+ *   segment remap A1, COM scan C8, COM pins 0x10 (alternative),
+ *   page addressing mode (0x20 0x02), precharge 0x22, vcomh 0x30.
+ * Универсальный init U8g2 (offset 0x00, COM 0x02, horizontal mode)
+ * на этой панели показывает только половину строк и в перепутанном
+ * порядке.
  *
- * Вывод кадра — вручную, чтобы сдвинуть изображение вправо на
- * DISP_X_MARGIN (первые колонки панели повреждены) без изменения
- * координат во всём UI-коде.
+ * Вывод кадра — вручную в page-режиме, чтобы сдвинуть изображение
+ * вправо на DISP_X_MARGIN (первые колонки панели повреждены).
  */
 
 Display display;
+
+static const uint8_t display_init_seq[] = {
+    U8X8_START_TRANSFER(),
+
+    U8X8_C(0x0ae),                  /* display off                      */
+    U8X8_CA(0x0a8, 0x01f),          /* multiplex ratio = 1/32           */
+    U8X8_CA(0x0ad, 0x040),          /* IREF selection                   */
+    U8X8_CA(0x0d3, 0x010),          /* display offset: COM16..COM47     */
+    U8X8_C(0x0a1),                  /* segment remap                    */
+    U8X8_C(0x0c8),                  /* COM scan direction               */
+    U8X8_C(0x0a6),                  /* normal display                   */
+    U8X8_C(0x040),                  /* display start line 0             */
+    U8X8_C(0x0a4),                  /* output RAM to display            */
+    U8X8_CA(0x081, 0x030),          /* contrast (переопределяется)      */
+    U8X8_CA(0x0d9, 0x022),          /* pre-charge period                */
+    U8X8_CA(0x0d5, 0x080),          /* clock divide / osc frequency     */
+    U8X8_CA(0x0da, 0x010),          /* COM pins: alternative layout     */
+    U8X8_CA(0x020, 0x002),          /* page addressing mode             */
+    U8X8_CA(0x0db, 0x030),          /* VCOMH deselect level             */
+    U8X8_CA(0x08d, 0x014),          /* charge pump (как в рабочей 96x16) */
+    U8X8_C(0x0af),                  /* display on                       */
+
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
 
 Display::Display()
     : u8g2(DISP_ROTATION,
@@ -29,8 +57,11 @@ void Display::begin() {
     // 400 кГц — режим, на котором дисплей уже работал в этой прошивке.
     u8g2.setBusClock(400000);
 
-    // begin() поднимает I2C и шлёт вендорский init 128x32.
+    // begin() поднимает I2C и шлёт базовый init.
     u8g2.begin();
+
+    // Переинициализация под реальную панель 128x32.
+    u8x8_cad_SendSequence(u8g2.getU8x8(), display_init_seq);
 
     u8g2.setFont(u8g2_font_5x7_tr);
     setBrightness(200);
