@@ -7,26 +7,99 @@
 /*
  * Дисплей ZT-N1: OLED 128x32 на SSD1312 (панель TOX091TSWIG02 / NFP1312-33A).
  *
- * Инициализация взята из спецификации панели (раздел 4.4, actual
- * application example), а не из универсального драйвера U8g2:
- *   mux 0x1F (1/32), display offset 0x10 (COM16..COM47),
- *   segment remap A1, COM scan C8, COM pins 0x10 (alternative),
- *   page addressing mode (0x20 0x02), precharge 0x22, vcomh 0x30.
+ * Инициализация — из спецификации панели (раздел 4.4, actual application
+ * example): mux 0x1F (1/32), display offset 0x10 (COM16..COM47),
+ * segment remap A1, COM scan C8, COM pins 0x10 (alternative),
+ * page addressing mode (0x20 0x02), precharge 0x22, vcomh 0x30.
  *
  * Важно: на этой панели менять A1/C8 на A0/C0 нельзя — при прямом
  * COM-сканировании активные COM0..31 не подключены к стеклу и экран
  * полностью гаснет. Поэтому направления оставлены как в спеке (A1+C8),
  * а вертикальное отражение, которое даёт эта пара, компенсируется
  * программно при выводе кадра (строки идут в обратном порядке).
- * Универсальный init U8g2 (offset 0x00, COM 0x02, horizontal mode)
- * на этой панели показывает только половину строк и в перепутанном
- * порядке.
  *
- * Вывод кадра — вручную в page-режиме, чтобы сдвинуть изображение
- * вправо на DISP_X_MARGIN (первые колонки панели повреждены).
+ * Транспорт — свой bit-bang I2C на BSRR: штатный software-I2C U8g2
+ * блокировал главный цикл на десятки миллисекунд, и кнопки не успевали
+ * опрашиваться. Здесь передача кадра занимает единицы миллисекунд.
  */
 
 Display display;
+
+/* ───────────────── быстрый bit-bang I2C (PB0=SCL, PB1=SDA) ───────────────── */
+
+#define SCL_HI()   (GPIOB->BSRR = (1u << 0))
+#define SCL_LO()   (GPIOB->BSRR = (1u << 16))
+#define SDA_HI()   (GPIOB->BSRR = (1u << 1))
+#define SDA_LO()   (GPIOB->BSRR = (1u << 17))
+
+/*
+ * Пауза ~0.4 мкс: панель держит до 3.3 МГц, реальная скорость шины
+ * получается около 1 МГц — с запасом и без риска для длинных проводов.
+ */
+#define I2C_DELAY() do { for (volatile int _i = 0; _i < 8; _i++) { } } while (0)
+
+static void bb_start() {
+    SDA_HI(); SCL_HI(); I2C_DELAY();
+    SDA_LO(); I2C_DELAY();
+    SCL_LO();
+}
+
+static void bb_stop() {
+    SDA_LO(); I2C_DELAY();
+    SCL_HI(); I2C_DELAY();
+    SDA_HI(); I2C_DELAY();
+}
+
+static void bb_write(uint8_t b) {
+    for (uint8_t i = 0; i < 8; i++) {
+        if (b & 0x80) SDA_HI(); else SDA_LO();
+        b <<= 1;
+        I2C_DELAY();
+        SCL_HI(); I2C_DELAY(); SCL_LO();
+    }
+    // такт подтверждения (ACK) — как в вендорском коде, не проверяем
+    SDA_HI(); I2C_DELAY(); SCL_HI(); I2C_DELAY(); SCL_LO();
+}
+
+uint8_t u8x8_byte_bb_i2c(u8x8_t *u8x8, uint8_t msg,
+                         uint8_t arg_int, void *arg_ptr) {
+    uint8_t *data;
+    switch (msg) {
+        case U8X8_MSG_BYTE_INIT:
+            pinMode(PIN_I2C_SCL, OUTPUT_OPEN_DRAIN);
+            pinMode(PIN_I2C_SDA, OUTPUT_OPEN_DRAIN);
+            SCL_HI();
+            SDA_HI();
+            break;
+
+        case U8X8_MSG_BYTE_SEND:
+            data = (uint8_t *)arg_ptr;
+            while (arg_int > 0) {
+                bb_write(*data);
+                data++;
+                arg_int--;
+            }
+            break;
+
+        case U8X8_MSG_BYTE_START_TRANSFER:
+            bb_start();
+            bb_write(u8x8->i2c_address);
+            break;
+
+        case U8X8_MSG_BYTE_END_TRANSFER:
+            bb_stop();
+            break;
+
+        case U8X8_MSG_BYTE_SET_DC:
+            break;
+
+        default:
+            return 0;
+    }
+    return 1;
+}
+
+/* ───────────────────────────── init ───────────────────────────── */
 
 static const uint8_t display_init_seq[] = {
     U8X8_START_TRANSFER(),
@@ -54,16 +127,18 @@ static const uint8_t display_init_seq[] = {
 };
 
 Display::Display()
-    : u8g2(DISP_ROTATION,
-           PIN_I2C_SCL,
-           PIN_I2C_SDA,
-           U8X8_PIN_NONE) {}
+    : u8g2(DISP_ROTATION), wipeCol(DISP_VISIBLE_W) {}
 
 void Display::begin() {
-    // 400 кГц — режим, на котором дисплей уже работал в этой прошивке.
-    u8g2.setBusClock(400000);
+    pinMode(PIN_I2C_SCL, OUTPUT_OPEN_DRAIN);
+    pinMode(PIN_I2C_SDA, OUTPUT_OPEN_DRAIN);
+    SCL_HI();
+    SDA_HI();
+    delay(5);                       // пауза на питание панели
 
-    // begin() поднимает I2C и шлёт базовый init.
+    u8g2.setI2CAddress(DISPLAY_I2C_ADDR << 1);
+
+    // begin() поднимает шину и шлёт базовый init.
     u8g2.begin();
 
     // Переинициализация под реальную панель 128x32.
@@ -106,6 +181,7 @@ void Display::update() {
     uint8_t tmp[DISP_VISIBLE_W];
     uint8_t out[DISP_VISIBLE_W];
     u8x8_t *u8x8 = u8g2.getU8x8();
+    const uint8_t wipe = (wipeCol > DISP_VISIBLE_W) ? DISP_VISIBLE_W : wipeCol;
 
     for (uint8_t page = 0; page < DISP_VISIBLE_H / 8; page++) {
         // Кадр со сдвигом вправо (в буферных координатах).
@@ -113,6 +189,9 @@ void Display::update() {
         memcpy(tmp + DISP_X_MARGIN,
                src + (DISP_VISIBLE_H / 8 - 1 - page) * DISP_VISIBLE_W,
                DISP_CONTENT_W);
+
+        // Анимация перехода: гасим колонки правее wipe.
+        for (uint16_t i = wipe; i < DISP_VISIBLE_W; i++) tmp[i] = 0;
 
         // Вертикальный флип: реверс бит в каждой колонке.
         for (uint16_t i = 0; i < DISP_VISIBLE_W; i++) {

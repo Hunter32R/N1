@@ -1,5 +1,6 @@
 #include "mainscreen.h"
 #include "display_hw.h"
+#include "icons.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -45,8 +46,9 @@ static const SmallGlyph SMALL[] = {
     {'Z', {"XXXX", "...X", ".XX.", "X...", "XXXX"}},
     {'.', {"....", "....", "....", "....", ".X.."}},
     {'-', {"....", "....", ".XX.", "....", "...."}},
+    {'+', {"....", ".X..", "XXX.", ".X..", "...."}},
     {'^', {".X..", "X.X.", ".X..", "....", "...."}},      // градус
-    {'#', {"..X.", ".X..", "XXX.", ".X..", "X..."}},      // молния
+    {'%', {"X..X", "..X.", ".X..", "X..X", "...."}},
 };
 
 static const SmallGlyph *findSmall(char c) {
@@ -71,9 +73,16 @@ static int drawSmallText(PixelFn px, void *ctx, int x, int y, const char *s) {
     return x;
 }
 
-static int smallWidth(const char *s) {          // ширина без хвостового пробела
+static int smallWidth(const char *s) {
     int n = (int)strlen(s);
     return n ? n * 5 - 1 : 0;
+}
+
+/* 8x8 XBM-иконка через «пиксельную» функцию. */
+static void drawIcon(PixelFn px, void *ctx, int x, int y, const uint8_t *bmp) {
+    for (int r = 0; r < 8; r++)
+        for (int k = 0; k < 8; k++)
+            if (bmp[r] & (1u << k)) px(ctx, x + k, y + r);
 }
 
 /* ───────── крупные цифры 8x8 (рисуются в 16 px высотой) ───────── */
@@ -133,56 +142,104 @@ static void drawProgress(PixelFn px, void *ctx, int x, int y, int w, int h,
             px(ctx, x + 1 + i, y + 1 + j);
 }
 
+/* Галочка «температура достигнута». */
+static void drawCheck(PixelFn px, void *ctx, int x, int y) {
+    static const char *const G[7] = {
+        "......XX",
+        ".....XX.",
+        "....XX..",
+        "XX.XX...",
+        ".XXX....",
+        "..X.....",
+        "........"
+    };
+    for (int r = 0; r < 7; r++)
+        for (int k = 0; k < 8; k++)
+            if (G[r][k] == 'X') px(ctx, x + k, y + r);
+}
+
 /* ───────── экран ───────── */
 void renderMainScreen(const MainScreenData &d, PixelFn px, void *ctx) {
     char buf[20];
 
-    /* верхняя строка: режим слева, уставка справа */
+    /* ── верхняя строка: иконка режима + режим, справа уставка ── */
     const char *mode = "OFF";
+    const uint8_t *modeIcon = ic_power;
     switch (d.mode) {
-        case MODE_IDLE:   mode = "IDL"; break;
-        case MODE_SOLDER: mode = "SOL"; break;
-        case MODE_SLEEP:  mode = "SLP"; break;
-        default:          mode = "OFF"; break;
+        case MODE_IDLE:   mode = "IDL"; modeIcon = ic_hourglass; break;
+        case MODE_SOLDER: mode = "SOL"; modeIcon = ic_flame;     break;
+        case MODE_SLEEP:  mode = "SLP"; modeIcon = ic_moon;      break;
+        default:          mode = "OFF"; modeIcon = ic_power;     break;
     }
-    drawSmallText(px, ctx, 0, 0, mode);
+    drawSmallText(px, ctx, 0, 1, mode);
+    // значок режима слева, по центру крупных цифр
+    drawIcon(px, ctx, 1, 11, modeIcon);
 
     snprintf(buf, sizeof(buf), "SET%d", (int)d.target);
-    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 0, buf);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 1, buf);
 
-    /* крупная температура 8x16: x = 0..26, y = 6..21 */
-    int t = (d.temp < 10.0f) ? -1 : (int)(d.temp + 0.5f);
-    int tw = drawBigNumber(t, 0, 6, px, ctx);
+    /* ── крупная температура 8x16: x = 11..37, y = 8..23 ── */
+    int t = d.fault ? -1 : ((d.temp < 10.0f) ? -1 : (int)(d.temp + 0.5f));
+    int tw = drawBigNumber(t, 11, 8, px, ctx);
 
-    /* °C справа сверху от цифр */
-    int ux = tw + 2;
-    drawSmallChar(px, ctx, ux, 5, '^');
-    drawSmallChar(px, ctx, ux + 1, 9, 'C');
+    /* °C справа от цифр */
+    int ux = 11 + tw + 3;
+    px(ctx, ux, 8); px(ctx, ux + 1, 8);
+    px(ctx, ux, 9); px(ctx, ux + 1, 9);
+    drawSmallChar(px, ctx, ux, 12, 'C');
 
-    /* правый столбик: напряжение / ток / мощность */
+    /* ── правый столбик: напряжение / ток / мощность ── */
     int v10 = (int)(d.voltage * 10.0f + 0.5f);
     if (v10 < 0) v10 = 0;
     if (v10 > 999) v10 = 999;
     snprintf(buf, sizeof(buf), "%d.%dV", v10 / 10, v10 % 10);
-    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 11, buf);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 7, buf);
 
     int c10 = (int)(d.current * 10.0f + 0.5f);
     if (c10 < 0) c10 = 0;
     if (c10 > 999) c10 = 999;
     snprintf(buf, sizeof(buf), "%d.%dA", c10 / 10, c10 % 10);
-    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 18, buf);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 14, buf);
 
     int w = d.watts;
     if (w < 0) w = 0;
     if (w > 999) w = 999;
     snprintf(buf, sizeof(buf), "%dW", w);
-    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 25, buf);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 21, buf);
 
-    /* полоса прогрева: текущая температура к уставке */
-    int pct = 0;
+    /* ── датчик вибрации: точка + расходящиеся волны ── */
+    uint8_t vf;
+    if (d.vibro == 0)      vf = 0;                 // покой: только точка
+    else                   vf = 1 + ((d.anim / (d.vibro >= 3 ? 110
+                                             : (d.vibro == 2 ? 180 : 300))) % 2);
+    const uint8_t *vibroIcons[3] = {ic_vibro0, ic_vibro1, ic_vibro2};
+    drawIcon(px, ctx, 59, 22, vibroIcons[vf]);
+
+    /* ── нагрев: мерцающее пламя и скважность ── */
+    if (d.heating) {
+        const uint8_t *flame;
+        if (d.power < 30)      flame = ic_flame_small;
+        else                   flame = ((d.anim / 130) & 1) ? ic_flame2 : ic_flame;
+        drawIcon(px, ctx, 69, 22, flame);
+
+        snprintf(buf, sizeof(buf), "%d%%", (int)d.power);
+        drawSmallText(px, ctx, 79, 24, buf);
+    }
+
+    /* ── «достигнута уставка»: мигающая галочка ── */
+    if (d.reached && ((d.anim / 220) & 1)) {
+        drawCheck(px, ctx, 11 + tw + 8, 12);
+    }
+
+    /* ── нет датчика / перегрев: мигающий треугольник ── */
+    if (d.fault && ((d.anim / 350) & 1)) {
+        drawIcon(px, ctx, 11 + tw + 8, 9, ic_warn);
+    }
+
+    /* ── полоса прогрева: текущая температура к уставке ── */
     if ((d.mode == MODE_SOLDER || d.mode == MODE_SLEEP) &&
         d.target > 0 && d.temp > 0) {
-        pct = (int)(d.temp * 100.0f / (float)d.target);
+        int pct = (int)(d.temp * 100.0f / (float)d.target);
+        drawProgress(px, ctx, 0, 26, 56, 5, pct);
     }
-    drawProgress(px, ctx, 0, 24, 58, 6, pct);
 }

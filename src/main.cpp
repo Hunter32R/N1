@@ -36,6 +36,13 @@ uint16_t adcCurrZero = 0;
 uint16_t adcVinRaw = 0;
 bool sensorFault = false;
 bool overTemp = false;
+bool tempReached = false;
+
+// Датчик вибрации: активность и «уровень» 0..3 для анимации волн.
+uint8_t vibroLevel = 0;
+bool vibroActive = false;
+uint32_t lastVibroMs = 0;
+uint8_t vibroHist = 0;
 
 /*
  * АЦП -> температура. Используются только точки, откалиброванные по
@@ -171,15 +178,32 @@ void measureAll() {
     else if (currentTemp < OVERTEMP_CUTOFF - 30.0f) overTemp = false;
 }
 
-bool readVibroSensor() {
-    // PA15 замыкается на GND при вибрации (паяльник в руке)
-    // HIGH = паяльник лежит, LOW = паяльник в руке
-    static uint8_t filter = 0xFF;
-    filter = (filter << 1) | (digitalRead(PIN_VIBRO) ? 1 : 0);
-    
-    if (filter == 0x00) return true;    // Точно в руке (все LOW)
-    if (filter == 0xFF) return false;   // Точно лежит (все HIGH)
-    return (filter & 0x0F) == 0;        // Большинство LOW = в руке
+/*
+ * Датчик вибрации PA15 (замыкается на GND при движении).
+ * vibroActive — «паяльник в руке» для автомата состояний,
+ * vibroLevel 0..3 — для анимации волн на главном экране.
+ */
+void updateVibro() {
+    // Фильтр: выборка раз в 5 мс, окно 8 отсчётов = 40 мс.
+    static uint32_t lastSampleMs = 0;
+    uint32_t now = millis();
+    if (now - lastSampleMs < 5) return;
+    lastSampleMs = now;
+
+    bool raw = (digitalRead(PIN_VIBRO) == LOW);
+
+    vibroHist = (uint8_t)((vibroHist << 1) | (raw ? 1 : 0));
+    vibroActive = (vibroHist != 0);
+
+    if (raw) {
+        vibroLevel = 3;
+        lastVibroMs = now;
+    } else if ((now - lastVibroMs) >= 1200) {
+        lastVibroMs = now;
+        if (vibroLevel) vibroLevel--;
+    }
+
+    menu.setVibro(vibroLevel);
 }
 
 void beep(uint16_t freq = BUZZER_FREQ_HZ, uint16_t ms = BUZZER_BEEP_MS) {
@@ -189,7 +213,6 @@ void beep(uint16_t freq = BUZZER_FREQ_HZ, uint16_t ms = BUZZER_BEEP_MS) {
 }
 
 void updateStateMachine() {
-    bool vibroActive = readVibroSensor();
     bool anyButtonPressed = buttons.isPressed(BTN_ID_UP) || 
                             buttons.isPressed(BTN_ID_DOWN) || 
                             buttons.isPressed(BTN_ID_ENTER);
@@ -295,6 +318,8 @@ void checkTempReached() {
         beep(2500, 150);
     }
     
+    tempReached = reached;
+    menu.setReached(reached);
     wasReached = reached;
     lastState = systemState;
 }
@@ -345,18 +370,39 @@ void setup() {
     // Диагностика кнопок показывается только если ENTER удержан при старте.
     bootDiag = (digitalRead(PIN_BTN3) == HIGH);
 
+    /*
+     * Заставка: логотип «проявляется» шторкой слева направо, снизу
+     * заполняется полоса загрузки. ~1.2 с.
+     */
     auto& u8 = display.getU8g2();
-    u8.clearBuffer();
-    u8.setDrawColor(1);
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
+    const int iw = u8.getUTF8Width("ZT-N1");
+    const int pw = u8.getUTF8Width("ПАЯЛЬНИК");
 
-    int iw = u8.getUTF8Width("ZT-N1");
-    int pw = u8.getUTF8Width("ПАЯЛЬНИК");
-    u8.drawXBMP((DISP_CONTENT_W - 8) / 2, 0, 8, 8, ic_flame);
-    u8.drawUTF8((DISP_CONTENT_W - iw) / 2, 19, "ZT-N1");
-    u8.drawUTF8((DISP_CONTENT_W - pw) / 2, 30, "ПАЯЛЬНИК");
-    display.update();
-    delay(1000);
+    uint32_t t0 = millis();
+    while (millis() - t0 < 1200) {
+        uint32_t t = millis() - t0;
+
+        u8.clearBuffer();
+        u8.setDrawColor(1);
+        u8.setFont(u8g2_font_5x7_t_cyrillic);
+        u8.drawXBMP((DISP_CONTENT_W - 8) / 2, 0, 8, 8, ic_flame);
+        u8.drawUTF8((DISP_CONTENT_W - iw) / 2, 17, "ZT-N1");
+        u8.drawUTF8((DISP_CONTENT_W - pw) / 2, 28, "ПАЯЛЬНИК");
+
+        // полоса загрузки
+        int barW = DISP_CONTENT_W - 20;
+        int fill = (int)((uint32_t)barW * (t > 900 ? 900 : t) / 900);
+        u8.drawFrame(10, 30, barW + 1, 2);
+        if (fill > 0) u8.drawBox(11, 31, fill, 1);
+
+        // шторка: сначала проявляем логотип, потом всё остальное
+        int wipe = (t < 600) ? (int)(t * DISP_VISIBLE_W / 600) : DISP_VISIBLE_W;
+        display.setWipe((uint8_t)wipe);
+        display.update();
+
+        delay(20);
+    }
+    display.setWipe(DISP_VISIBLE_W);
 }
 
 void loop() {
@@ -397,9 +443,6 @@ void loop() {
         snprintf(buf, sizeof(buf), "VIB:%d", digitalRead(PIN_VIBRO));
         u8.drawStr(0, DISP_LINE2_BASELINE, buf);
 
-        snprintf(buf, sizeof(buf), "Traw:%4d", (int)adcTempRaw);
-        u8.drawStr(0, DISP_LINE3_BASELINE, buf);
-
         snprintf(buf, sizeof(buf), "Traw:%4d Vraw:%4d",
                  (int)adcTempRaw, (int)adcVinRaw);
         u8.drawStr(0, DISP_LINE3_BASELINE, buf);
@@ -413,6 +456,9 @@ void loop() {
     }
     
     buttons.update();
+
+    // Датчик вибрации — опрашиваем на каждом проходе (цикл теперь быстрый).
+    updateVibro();
     
     // Автомат состояний (вибро, кнопки, сон) - быстрый опрос.
     if (now - lastStateMs >= STATE_LOOP_MS) {
@@ -438,9 +484,10 @@ void loop() {
 
         updateHeater(dt);
         checkTempReached();
+        menu.setFault(sensorFault || overTemp);
     }
 
-    if (now - lastDisplayMs >= 50) {
+    if (now - lastDisplayMs >= 30) {
         lastDisplayMs = now;
         menu.setTargetTemp(settings.data.targetTemp);
         menu.setSleeping(systemState == STATE_SLEEP);

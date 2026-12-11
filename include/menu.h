@@ -30,6 +30,9 @@ public:
     void setSleeping(bool s) { sleeping = s; }
     void setHeatingOn(bool h) { heatingOn = h; }
     void setMode(uint8_t m) { mode = m; }          // MainMode из mainscreen.h
+    void setVibro(uint8_t v) { vibro = v; }
+    void setFault(bool f) { fault = f; }
+    void setReached(bool r) { reached = r; }
 
 private:
     void drawMainScreen();
@@ -42,6 +45,7 @@ private:
     void drawAboutScreen();
     void handleButtons();
     void beep();
+    void go(Screen_t s);
 
     Screen_t currentScreen;
     uint8_t menuCursor;
@@ -56,6 +60,9 @@ private:
     bool sleeping;
     bool heatingOn;
     uint8_t mode;
+    uint8_t vibro;
+    bool fault;
+    bool reached;
 
     int16_t editTemp;
     int16_t editSleepTemp;
@@ -65,6 +72,14 @@ private:
     uint8_t editBrightness;
     uint8_t sleepField;
     int16_t editSleepValue;
+
+    // Анимации
+    uint32_t screenMs;       // начало перехода между экранами
+    int16_t  hl;             // позиция подсветки (в 1/4 px)
+    uint8_t  hlFirst;        // первая видимая строка, к которой привязан hl
+    int16_t  shownTemp;      // плавно «догоняющая» температура
+    int16_t  shownEdit;      // плавно «догоняющее» значение редактора
+    uint32_t popMs;          // вспышка изменённого значения
 
     // Цель меняется кнопками на главном экране: значение применяется сразу,
     // а EEPROM пишется один раз после паузы (чтобы не изнашивать память).
