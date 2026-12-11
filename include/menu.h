@@ -25,6 +25,8 @@ public:
     void setTargetTemp(int16_t t) { targetTemp = t; }
     void setPower(uint8_t p) { power = p; }
     void setVoltage(float v) { voltage = v; }
+    void setCurrent(float a) { current = a; }
+    void setWatts(int w) { watts = w; }
     void setSleeping(bool s) { sleeping = s; }
     void setHeatingOn(bool h) { heatingOn = h; }
     void setMode(uint8_t m) { mode = m; }          // MainMode из mainscreen.h
@@ -49,6 +51,8 @@ private:
     int16_t targetTemp;
     uint8_t power;
     float voltage;
+    float current;
+    int watts;
     bool sleeping;
     bool heatingOn;
     uint8_t mode;

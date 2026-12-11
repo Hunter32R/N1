@@ -28,6 +28,8 @@ uint32_t lastDisplayMs = 0;
 
 float currentTemp = 0.0f;
 float inputVoltage = 0.0f;
+float inputCurrent = 0.0f;
+int   inputWatts = 0;
 uint16_t adcTempRaw = 0;
 uint16_t adcCurrRaw = 0;
 uint16_t adcVinRaw = 0;
@@ -85,6 +87,7 @@ float adcToTemperature(uint16_t adc) {
  */
 void measureAll() {
     static uint8_t vinCounter = 0;
+    static uint8_t currCounter = 0;
     uint16_t buf[TEMP_SAMPLES];
 
     heater.pauseOutput();
@@ -99,6 +102,41 @@ void measureAll() {
     uint32_t sv = 0;
     if (readVin) {
         for (uint8_t i = 0; i < 4; i++) sv += analogRead(PIN_ADC_VIN);
+    }
+
+    /*
+     * Ток через жало. Нагрев уже выключен на время замера температуры,
+     * поэтому включаем ключ на 100% на ~1 мс, даём ОУ тока успокоиться
+     * и снимаем CURR_SAMPLES отсчётов. Нагреватель резистивный, ток
+     * устанавливается за микросекунды. Затем возвращаем рабочую скважность.
+     */
+    bool readCurr = (currCounter == 0);
+    currCounter = (currCounter + 1) % CURR_EVERY_N_CYCLES;
+    if (readCurr) {
+        uint16_t duty = heater.getPower();
+        if (duty > 0) {
+            heater.forceOn();
+            delayMicroseconds(CURR_SETTLE_US);
+
+            uint32_t sc = 0;
+            for (uint8_t i = 0; i < CURR_SAMPLES; i++) {
+                sc += analogRead(PIN_ADC_CURR);
+            }
+            heater.pauseOutput();
+
+            adcCurrRaw = (uint16_t)((sc + CURR_SAMPLES / 2) / CURR_SAMPLES);
+            float volts = (adcCurrRaw / ADC_MAX_VALUE) * ADC_VREF;
+            float peak  = volts / CURR_SENSE_V_PER_A;
+            if (peak < 0.0f) peak = 0.0f;
+
+            // средний ток за период ШИМ = пиковый * скважность
+            inputCurrent = peak * ((float)duty / 999.0f);
+            inputWatts   = (int)(inputVoltage * inputCurrent + 0.5f);
+        } else {
+            adcCurrRaw   = 0;
+            inputCurrent = 0.0f;
+            inputWatts   = 0;
+        }
     }
 
     heater.resumeOutput();
@@ -297,10 +335,13 @@ void setup() {
     auto& u8 = display.getU8g2();
     u8.clearBuffer();
     u8.setDrawColor(1);
-    u8.drawXBMP(0, 4, 8, 8, ic_flame);
     u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(11, 7, "ZT-N1");
-    u8.drawUTF8(11, 15, "ПАЯЛЬНИК");
+
+    int iw = u8.getUTF8Width("ZT-N1");
+    int pw = u8.getUTF8Width("ПАЯЛЬНИК");
+    u8.drawXBMP((DISP_CONTENT_W - 8) / 2, 0, 8, 8, ic_flame);
+    u8.drawUTF8((DISP_CONTENT_W - iw) / 2, 19, "ZT-N1");
+    u8.drawUTF8((DISP_CONTENT_W - pw) / 2, 30, "ПАЯЛЬНИК");
     display.update();
     delay(1000);
 }
@@ -311,19 +352,45 @@ void loop() {
     // ═══ Диагностика (только если ENTER удержан при включении) ═══
     if (bootDiag && now < 3000) {
         auto& u8 = display.getU8g2();
+
+        // Один раз снимаем сырые отсчёты для проверки/калибровки датчиков:
+        // ток меряем коротким импульсом 100% ШИМ на холодном жале.
+        static bool diagSampled = false;
+        if (!diagSampled) {
+            diagSampled = true;
+            adcTempRaw = analogRead(PIN_ADC_TEMP);
+            adcVinRaw  = analogRead(PIN_ADC_VIN);
+
+            heater.forceOn();
+            delayMicroseconds(CURR_SETTLE_US);
+            uint32_t sc = 0;
+            for (uint8_t i = 0; i < CURR_SAMPLES; i++) {
+                sc += analogRead(PIN_ADC_CURR);
+            }
+            heater.pauseOutput();
+            adcCurrRaw = (uint16_t)((sc + CURR_SAMPLES / 2) / CURR_SAMPLES);
+        }
+
         u8.clearBuffer();
-        u8.setFont(u8g2_font_4x6_tr);
-        
+        u8.setFont(u8g2_font_5x7_tr);
+
         char buf[24];
         snprintf(buf, sizeof(buf), "B1:%d B2:%d B3:%d",
                  digitalRead(PIN_BTN1),
                  digitalRead(PIN_BTN2),
                  digitalRead(PIN_BTN3));
-        u8.drawStr(0, 6, buf);
-        
+        u8.drawStr(0, DISP_LINE1_BASELINE, buf);
+
         snprintf(buf, sizeof(buf), "VIB:%d", digitalRead(PIN_VIBRO));
-        u8.drawStr(0, 14, buf);
-        
+        u8.drawStr(0, DISP_LINE2_BASELINE, buf);
+
+        snprintf(buf, sizeof(buf), "Traw:%4d", (int)adcTempRaw);
+        u8.drawStr(0, DISP_LINE3_BASELINE, buf);
+
+        snprintf(buf, sizeof(buf), "Iraw:%4d Vraw:%4d",
+                 (int)adcCurrRaw, (int)adcVinRaw);
+        u8.drawStr(0, DISP_LINE4_BASELINE, buf);
+
         display.update();
         return;
     }
@@ -349,6 +416,8 @@ void loop() {
         measureAll();
         menu.setCurrentTemp(currentTemp);
         menu.setVoltage(inputVoltage);
+        menu.setCurrent(inputCurrent);
+        menu.setWatts(inputWatts);
 
         updateHeater(dt);
         checkTempReached();

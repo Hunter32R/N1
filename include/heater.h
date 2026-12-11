@@ -11,6 +11,9 @@ public:
     // (нужно на время замера температуры).
     void pauseOutput();
     void resumeOutput();
+    // Кратковременно включает ключ на 100% (замер тока при выключенном
+    // на время замера температуры нагреве).
+    void forceOn();
     uint16_t getPower() const { return currentDuty; }
     
 private:

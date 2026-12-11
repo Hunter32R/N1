@@ -14,6 +14,8 @@ Menu menu;
 // Усреднённый отсчёт АЦП датчика температуры (обновляется в main.cpp)
 extern uint16_t adcTempRaw;
 
+static void u8Pixel(void *ctx, int x, int y);
+
 /* ─────────────────────────── графика ─────────────────────────── */
 
 static void drawIcon(U8G2 &u8, uint8_t x, uint8_t y,
@@ -21,15 +23,6 @@ static void drawIcon(U8G2 &u8, uint8_t x, uint8_t y,
     u8.setDrawColor(color);
     u8.drawXBMP(x, y, 8, 8, bmp);
     u8.setDrawColor(1);
-}
-
-static void drawBar(U8G2 &u8, uint8_t x, uint8_t y, uint8_t w, uint8_t h,
-                    uint8_t pct) {
-    if (w < 3 || h < 3) return;
-    u8.drawFrame(x, y, w, h);
-    if (pct > 100) pct = 100;
-    uint8_t fill = (uint16_t)(w - 2) * pct / 100;
-    if (fill) u8.drawBox(x + 1, y + 1, fill, h - 2);
 }
 
 static void fmtTime(char *buf, size_t n, uint16_t sec) {
@@ -52,10 +45,14 @@ static void drawScrollbar(U8G2 &u8, uint8_t pos, uint8_t total) {
     u8.drawBox(DISP_RIGHT - 2, y, 2, h);
 }
 
-/* Верхняя видимая строка списка из двух строк. */
+/* Верхняя видимая строка списка (в кадр помещается DISP_LIST_ROWS строк). */
 static uint8_t firstVisible(uint8_t cursor, uint8_t total) {
-    if (total <= 2 || cursor == 0) return 0;
-    return cursor - 1;
+    const uint8_t vis = DISP_LIST_ROWS;
+    if (total <= vis) return 0;
+    if (cursor < vis) return 0;
+    uint8_t first = cursor - vis + 1;
+    if (first > total - vis) first = total - vis;
+    return first;
 }
 
 /* Строка списка: [иконка] подпись ......... значение.
@@ -78,30 +75,30 @@ static void listRow(U8G2 &u8, uint8_t y, const uint8_t *ic,
     u8.setDrawColor(1);
 }
 
-/* Экран редактирования: иконка + крупное число + подписи справа. */
+/* Экран редактирования: иконка + подпись сверху, крупное число 8x16. */
 static void editScreen(U8G2 &u8, const uint8_t *ic, const char *label,
                        int value, const char *unit) {
     drawIcon(u8, 0, 0, ic, 1);
 
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%d", value);
-
-    u8.setFont(u8g2_font_7x13_t_cyrillic);
-    u8.drawUTF8(10, 13, buf);
-    uint8_t w = (uint8_t)u8.getUTF8Width(buf);
-
     u8.setFont(u8g2_font_5x7_t_cyrillic);
-    uint8_t uw = (uint8_t)u8.getUTF8Width(unit);
-    uint8_t ux = 10 + w + 4;
-    if (unit[0] == 'C' && unit[1] == '\0') {
-        u8.drawBox(10 + w + 1, 4, 2, 2);       // значок градуса
-    }
-    if (ux + uw > DISP_TEXT_RIGHT) ux = DISP_TEXT_RIGHT - uw;
-    u8.drawUTF8(ux, 13, unit);
+    u8.drawUTF8(11, 7, label);
 
     u8.setFont(u8g2_font_4x6_t_cyrillic);
-    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(label), 6, label);
-    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width("УП/ВН"), 15, "УП/ВН");
+    const char *hint = "УП/ВН";
+    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(hint), 7, hint);
+
+    // крупное число 8x16 в нижней части экрана (y = 12..27)
+    int w = drawBigNumber(value, 0, 12, u8Pixel, &u8);
+
+    // единица измерения справа от числа
+    int ux = w + 4;
+    u8.setFont(u8g2_font_5x7_t_cyrillic);
+    if (unit[0] == 'C' && unit[1] == '\0') {
+        u8.drawBox(ux, 20, 2, 2);          // значок градуса
+        u8.drawUTF8(ux, 27, "C");
+    } else {
+        u8.drawUTF8(ux, 27, unit);
+    }
 }
 
 /* ─────────────────────────── класс ─────────────────────────── */
@@ -115,6 +112,8 @@ Menu::Menu() {
     targetTemp = TEMP_DEFAULT;
     power = 0;
     voltage = 0;
+    current = 0;
+    watts = 0;
     sleeping = false;
     heatingOn = false;
     editTemp = 0;
@@ -458,8 +457,8 @@ void Menu::drawMainScreen() {
     d.target  = sleeping ? settings.data.sleepTemp : targetTemp;
     d.mode    = mode;
     d.voltage = voltage;
-    // мощность на нагревателе: доля ШИМ * U^2 / R
-    d.watts   = (int)((power / 100.0f) * voltage * voltage / HEATER_OHMS + 0.5f);
+    d.current = current;
+    d.watts   = watts;
 
     U8G2 *base = &u8;
     renderMainScreen(d, u8Pixel, base);
@@ -477,7 +476,7 @@ void Menu::drawSettingsMenu() {
     const uint8_t items = 7;
 
     uint8_t first = firstVisible(menuCursor, items);
-    for (uint8_t r = 0; r < 2; r++) {
+    for (uint8_t r = 0; r < DISP_LIST_ROWS; r++) {
         uint8_t i = first + r;
         if (i >= items) break;
 
@@ -514,7 +513,7 @@ void Menu::drawSleepCfgScreen() {
     char val[12];
     uint8_t first = firstVisible(menuCursor, items);
 
-    for (uint8_t r = 0; r < 2; r++) {
+    for (uint8_t r = 0; r < DISP_LIST_ROWS; r++) {
         uint8_t i = first + r;
         if (i >= items) break;
 
@@ -553,7 +552,7 @@ void Menu::drawCalibrationScreen() {
     char val[12];
     uint8_t first = firstVisible(calPointIndex, items);
 
-    for (uint8_t r = 0; r < 2; r++) {
+    for (uint8_t r = 0; r < DISP_LIST_ROWS; r++) {
         uint8_t i = first + r;
         if (i >= items) break;
 
@@ -576,21 +575,28 @@ void Menu::drawBrightScreen() {
 
 void Menu::drawAboutScreen() {
     auto& u8 = display.getU8g2();
+    char buf[24];
 
     drawIcon(u8, 0, 0, ic_chip, 1);
     u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(11, 7, "ZT-N1");
+    u8.drawUTF8(11, DISP_LINE1_BASELINE, "ZT-N1");
 
     const char *ver = "v" FW_VERSION;
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(ver), 7, ver);
+    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(ver),
+                DISP_LINE1_BASELINE, ver);
 
     drawIcon(u8, 0, 8, ic_thermo, 1);
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(11, 15, "ПАЯЛЬНИК");
+    u8.drawUTF8(11, DISP_LINE2_BASELINE, "ПАЯЛЬНИК");
 
-    char vb[10];
-    snprintf(vb, sizeof(vb), "%.1fВ", voltage);
-    u8.setFont(u8g2_font_5x7_t_cyrillic);
-    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(vb), 15, vb);
+    snprintf(buf, sizeof(buf), "U %.1fВ", voltage);
+    u8.drawUTF8(0, DISP_LINE3_BASELINE, buf);
+    snprintf(buf, sizeof(buf), "I %.1fА", current);
+    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(buf),
+                DISP_LINE3_BASELINE, buf);
+
+    snprintf(buf, sizeof(buf), "P %dВт", watts);
+    u8.drawUTF8(0, DISP_LINE4_BASELINE, buf);
+    snprintf(buf, sizeof(buf), "%.0f C", (double)currentTemp);
+    u8.drawUTF8(DISP_TEXT_RIGHT - u8.getUTF8Width(buf),
+                DISP_LINE4_BASELINE, buf);
 }

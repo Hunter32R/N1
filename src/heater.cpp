@@ -31,6 +31,10 @@ void Heater::resumeOutput() {
     if (currentDuty) analogWrite(PIN_HEATER, (uint32_t)currentDuty * 1023 / 999);
 }
 
+void Heater::forceOn() {
+    analogWrite(PIN_HEATER, 1023);
+}
+
 void Heater::off() {
     currentDuty = 0;
     analogWrite(PIN_HEATER, 0);

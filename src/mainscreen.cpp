@@ -1,4 +1,5 @@
 #include "mainscreen.h"
+#include "display_hw.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -75,7 +76,7 @@ static int smallWidth(const char *s) {          // ширина без хвос�
     return n ? n * 5 - 1 : 0;
 }
 
-/* ───────── крупные цифры 8x8 ───────── */
+/* ───────── крупные цифры 8x8 (рисуются в 16 px высотой) ───────── */
 static const char *const BIG[10][8] = {
     {".XXXXXX.", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", "XX....XX", ".XXXXXX."}, // 0
     {"...XX...", ".XXXX...", "...XX...", "...XX...", "...XX...", "...XX...", "...XX...", ".XXXXXX."}, // 1
@@ -90,17 +91,53 @@ static const char *const BIG[10][8] = {
 };
 static const char *const BIG_DASH[8] = {"........", "........", "........", ".XXXXXX.", ".XXXXXX.", "........", "........", "........"};
 
-static void drawBigGlyph(PixelFn px, void *ctx, int x, int y, const char *const *g) {
+/* 8x8 -> 8x16: каждая строка рисуется дважды. */
+static void drawTallGlyph(PixelFn px, void *ctx, int x, int y,
+                          const char *const *g) {
     for (int r = 0; r < 8; r++)
         for (int k = 0; k < 8; k++)
-            if (g[r][k] == 'X') px(ctx, x + k, y + r);
+            if (g[r][k] == 'X') {
+                px(ctx, x + k, y + 2 * r);
+                px(ctx, x + k, y + 2 * r + 1);
+            }
+}
+
+int drawBigNumber(int value, int x, int y, PixelFn px, void *ctx) {
+    if (value < 0) {
+        for (int i = 0; i < 3; i++)
+            drawTallGlyph(px, ctx, x + i * 9, y, BIG_DASH);
+        return 3 * 9 - 1;
+    }
+    if (value > 999) value = 999;
+
+    char s[6];
+    snprintf(s, sizeof(s), "%d", value);
+    int n = (int)strlen(s);
+    for (int i = 0; i < n; i++)
+        drawTallGlyph(px, ctx, x + i * 9, y, BIG[s[i] - '0']);
+    return n * 9 - 1;
+}
+
+/* Полоса прогрева до уставки. */
+static void drawProgress(PixelFn px, void *ctx, int x, int y, int w, int h,
+                         int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+
+    for (int i = 0; i < w; i++) { px(ctx, x + i, y); px(ctx, x + i, y + h - 1); }
+    for (int i = 0; i < h; i++) { px(ctx, x, y + i); px(ctx, x + w - 1, y + i); }
+
+    int fill = (w - 2) * pct / 100;
+    for (int i = 0; i < fill; i++)
+        for (int j = 0; j < h - 2; j++)
+            px(ctx, x + 1 + i, y + 1 + j);
 }
 
 /* ───────── экран ───────── */
 void renderMainScreen(const MainScreenData &d, PixelFn px, void *ctx) {
-    char buf[16];
+    char buf[20];
 
-    /* левая колонка: режим / питание / мощность (строки на y = 0, 6, 11) */
+    /* верхняя строка: режим слева, уставка справа */
     const char *mode = "OFF";
     switch (d.mode) {
         case MODE_IDLE:   mode = "IDL"; break;
@@ -110,37 +147,42 @@ void renderMainScreen(const MainScreenData &d, PixelFn px, void *ctx) {
     }
     drawSmallText(px, ctx, 0, 0, mode);
 
-    int v = (int)(d.voltage + 0.5f);
-    if (v < 0) v = 0;
-    if (v > 99) v = 99;
-    drawSmallChar(px, ctx, 0, 6, '#');
-    snprintf(buf, sizeof(buf), "%dV", v);
-    drawSmallText(px, ctx, 4, 6, buf);
+    snprintf(buf, sizeof(buf), "SET%d", (int)d.target);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 0, buf);
+
+    /* крупная температура 8x16: x = 0..26, y = 6..21 */
+    int t = (d.temp < 10.0f) ? -1 : (int)(d.temp + 0.5f);
+    int tw = drawBigNumber(t, 0, 6, px, ctx);
+
+    /* °C справа сверху от цифр */
+    int ux = tw + 2;
+    drawSmallChar(px, ctx, ux, 5, '^');
+    drawSmallChar(px, ctx, ux + 1, 9, 'C');
+
+    /* правый столбик: напряжение / ток / мощность */
+    int v10 = (int)(d.voltage * 10.0f + 0.5f);
+    if (v10 < 0) v10 = 0;
+    if (v10 > 999) v10 = 999;
+    snprintf(buf, sizeof(buf), "%d.%dV", v10 / 10, v10 % 10);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 11, buf);
+
+    int c10 = (int)(d.current * 10.0f + 0.5f);
+    if (c10 < 0) c10 = 0;
+    if (c10 > 999) c10 = 999;
+    snprintf(buf, sizeof(buf), "%d.%dA", c10 / 10, c10 % 10);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 18, buf);
 
     int w = d.watts;
     if (w < 0) w = 0;
     if (w > 999) w = 999;
     snprintf(buf, sizeof(buf), "%dW", w);
-    drawSmallText(px, ctx, 0, 11, buf);
+    drawSmallText(px, ctx, DISP_TEXT_RIGHT - smallWidth(buf) + 1, 25, buf);
 
-    /* температура крупно, выравнивание по правому краю трёх разрядов */
-    const int bx = 26, by = 4;
-    if (d.temp < 10.0f) {
-        for (int i = 0; i < 3; i++) drawBigGlyph(px, ctx, bx + i * 9, by, BIG_DASH);
-    } else {
-        int t = (int)(d.temp + 0.5f);
-        if (t > 999) t = 999;
-        int hundreds = t / 100, tens = (t / 10) % 10, ones = t % 10;
-        if (hundreds) drawBigGlyph(px, ctx, bx, by, BIG[hundreds]);
-        if (hundreds || tens) drawBigGlyph(px, ctx, bx + 9, by, BIG[tens]);
-        drawBigGlyph(px, ctx, bx + 18, by, BIG[ones]);
+    /* полоса прогрева: текущая температура к уставке */
+    int pct = 0;
+    if ((d.mode == MODE_SOLDER || d.mode == MODE_SLEEP) &&
+        d.target > 0 && d.temp > 0) {
+        pct = (int)(d.temp * 100.0f / (float)d.target);
     }
-
-    /* °C у нижнего края цифр */
-    drawSmallChar(px, ctx, 54, 6, '^');
-    drawSmallChar(px, ctx, 58, 7, 'C');
-
-    /* уставка справа вверху */
-    snprintf(buf, sizeof(buf), "SET%d", (int)d.target);
-    drawSmallText(px, ctx, 89 - smallWidth(buf) + 1, 0, buf);
+    drawProgress(px, ctx, 0, 24, 58, 6, pct);
 }
