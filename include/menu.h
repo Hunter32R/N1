@@ -135,6 +135,7 @@ private:
     // Плавная температура главного экрана и прокрутки цифр
     int16_t shownTemp;
     RollState rollTemp;
+    RollState rollSet;    // прокрутка уставки при регулировке с главного экрана
     RollState rollEdit;
     Screen_t editRollScreen;   // для какого экрана инициализирована rollEdit
 

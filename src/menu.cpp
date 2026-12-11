@@ -45,6 +45,23 @@ static float rollProgress(const RollState &r, uint32_t now) {
     return clamp01((float)(now - r.startMs) / 150.0f);
 }
 
+/* Смещение бегущей строки: пауза у краёв, ход туда-сюда. */
+static int marqueeOffset(int excess, uint32_t now) {
+    if (excess <= 0) return 0;
+    const uint32_t pauseMs = 700;
+    const uint32_t stepMs = 90;
+    uint32_t seg = (uint32_t)excess * stepMs;
+    uint32_t cycle = pauseMs * 2 + seg * 2;
+    uint32_t t = now % cycle;
+    if (t < pauseMs) return 0;
+    t -= pauseMs;
+    if (t < seg) return (int)(t / stepMs);
+    t -= seg;
+    if (t < pauseMs) return excess;
+    t -= pauseMs;
+    return excess - (int)(t / stepMs);
+}
+
 /* Первая видимая строка списка (на экране две строки по 16 px). */
 static uint8_t firstVisible2(uint8_t cursor, uint8_t total) {
     if (total <= 2) return 0;
@@ -84,7 +101,7 @@ Menu::Menu()
       animFromFirst4(0), animFromHlY4(0),
       toggleFrom(true), toggleStartMs(0),
       holdActive(false), holdStartMs(0),
-      shownTemp(0), rollTemp{0, 0, 0}, rollEdit{0, 0, 0},
+      shownTemp(0), rollTemp{0, 0, 0}, rollSet{0, 0, 0}, rollEdit{0, 0, 0},
       editRollScreen(SCREEN_COUNT),
       wasReached(false), reachedStartMs(0), lastSetChangeMs(0),
       targetDirty(false), targetDirtyMs(0) {}
@@ -414,6 +431,7 @@ void Menu::update() {
     int16_t t = (currentTemp > 0) ? (int16_t)(currentTemp + 0.5f) : 0;
     shownTemp = approachI(shownTemp, t, 6);
     rollUpdate(rollTemp, shownTemp, now);
+    rollUpdate(rollSet, targetTemp, now);   // анимация установки уставки
 
     // Прокрутка значения редактора.
     if (currentScreen == SCREEN_SET_TEMP ||
@@ -543,11 +561,21 @@ void Menu::drawMainScreen() {
     auto &u8 = display.getU8g2();
     uint32_t now = millis();
 
+    // Пока идёт регулировка (1.5 с после последнего изменения уставки),
+    // по центру — уставка с прокруткой цифр, иначе текущая температура.
+    bool showSet = lastSetChangeMs > 0 && (now - lastSetChangeMs) < 1500;
+
     MainScreenData d;
-    d.tempShown = shownTemp;
-    d.rollFrom = rollTemp.from;
-    d.rollProg = rollProgress(rollTemp, now);
-    d.target  = sleeping ? settings.data.sleepTemp : targetTemp;
+    if (showSet) {
+        d.tempShown = rollSet.to;
+        d.rollFrom = rollSet.from;
+        d.rollProg = rollProgress(rollSet, now);
+    } else {
+        d.tempShown = shownTemp;
+        d.rollFrom = rollTemp.from;
+        d.rollProg = rollProgress(rollTemp, now);
+    }
+    d.showSetpoint = showSet;
     d.mode    = mode;
     d.voltage = voltage;
     d.current = current;
@@ -556,11 +584,6 @@ void Menu::drawMainScreen() {
     d.heating = heatingOn;
     d.reached = reached;
     d.fault   = fault;
-    bool recentChange = lastSetChangeMs > 0 &&
-                        (now - lastSetChangeMs) < 1500;
-    bool blinkMode = ((mode == MODE_SLEEP || mode == MODE_IDLE) &&
-                      ((now / 800) % 2) == 0);
-    d.setUnderline = recentChange || blinkMode;
     d.reachedAgoMs = reached ? (now - reachedStartMs) : 100000;
     d.anim    = now;
 
@@ -635,16 +658,37 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.setDrawColor(1);
             drawBitmapSplit(u8, 1, y + 1, *row.icon, fw, 0, 1);
             drawTextSplit(u8, 16, y + 13, row.label,
-                          u8g2_font_8x13_t_cyrillic, fw, 0, 1);
-            u8.setFont(u8g2_font_8x13_t_cyrillic);
+                          u8g2_font_6x13B_t_cyrillic, fw, 0, 1);
+            u8.setFont(u8g2_font_6x13B_t_cyrillic);
             int vx = 114 - u8.getUTF8Width(row.value);
             drawTextSplit(u8, vx, y + 13, row.value,
-                          u8g2_font_8x13_t_cyrillic, fw, 0, 1);
+                          u8g2_font_6x13B_t_cyrillic, fw, 0, 1);
             continue;
         }
 
         drawBitmap(u8, 1, y + 1, *row.icon, fg);
-        drawText(u8, 16, y + 13, row.label, u8g2_font_8x13_t_cyrillic, fg);
+        {
+            // Подпись влево, значение вправо, зазор между ними >= 8 px.
+            // Не влезает — подпись бежит туда-сюда в своей зоне (прокрутка).
+            const uint8_t *font = u8g2_font_6x13B_t_cyrillic;
+            int zoneX = (row.kind == LIST_TOGGLE)
+                            ? 98
+                            : 114 - valueTextWidth(row.value, font, u8);
+            int avail = zoneX - 16 - 8;
+            u8.setFont(font);
+            int labelW = u8.getUTF8Width(row.label);
+            if (labelW <= avail) {
+                drawText(u8, 16, y + 13, row.label, font, fg);
+            } else {
+                int off = marqueeOffset(labelW - avail, now);
+                int cy0 = y < 0 ? 0 : y;
+                int cy1 = y + 15 > 31 ? 31 : y + 15;
+                u8.setClipWindow(16, (uint8_t)cy0, (uint8_t)(zoneX - 9),
+                                 (uint8_t)cy1);
+                drawText(u8, 16 - off, y + 13, row.label, font, fg);
+                u8.setClipWindow(0, 0, 127, 31);
+            }
+        }
 
         if (row.kind == LIST_TOGGLE) {
             bool on = settings.data.buzzerEnabled;
@@ -659,10 +703,8 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
             u8.drawBox(kx, ty + 1, 6, 7);
             u8.setDrawColor(1);
         } else {
-            const uint8_t *font = (strcmp(row.label, "СБОРКА") == 0)
-                                      ? u8g2_font_7x13_t_cyrillic
-                                      : u8g2_font_8x13_t_cyrillic;
-            drawValueTextR(u8, 114, y + 13, row.value, font, fg);
+            drawValueTextR(u8, 114, y + 13, row.value,
+                           u8g2_font_6x13B_t_cyrillic, fg);
         }
     }
 
