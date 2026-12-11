@@ -75,9 +75,11 @@ void renderMainScreen(const MainScreenData &d, U8G2 &u8) {
         }
     }
 
-    /* ── вибрация: цифра 0 в покое, иначе волны ── */
+    /* ── вибрация: точка-индикатор в покое, иначе волны вокруг неё ── */
     if (d.vibro == 0) {
-        drawTextR(u8, UI_RIGHT, 26, "0", u8g2_font_7x13_t_cyrillic, 1);
+        u8.setDrawColor(1);
+        u8.drawBox(109, 17, 4, 4);   // значок присутствует и без вибрации
+        u8.setDrawColor(1);
     } else {
         u8.setDrawColor(1);
         u8.drawBox(109, 14, 4, 10);
