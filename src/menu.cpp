@@ -79,13 +79,43 @@ static void changeTarget(int16_t &target, int16_t delta,
     dirtyMs = millis();
 }
 
+/* Пункты списков (последний - всегда «НАЗАД»: круговой список, так что
+ * выйти можно одним нажатием «−» с первого пункта). */
+enum SettingsItem : uint8_t {
+    SI_TARGET = 0, SI_SLEEP, SI_CALIB, SI_BRIGHT, SI_SOUND, SI_AUTOSTART,
+    SI_RESET, SI_ABOUT, SI_BACK, SI_COUNT
+};
+enum SleepItem : uint8_t { SL_TEMP = 0, SL_SLEEP, SL_OFF, SL_BACK, SL_COUNT };
+static const uint8_t CAL_COUNT = 4;          // три точки + «НАЗАД»
+
+/* Шаг при удержании кнопки растёт вдвое после ~14 автоповторов. */
+static int16_t stepFor(ButtonId_t id, int16_t base) {
+    return (buttons.repeatCount(id) > 14) ? (int16_t)(base * 2) : base;
+}
+
+/* Склонение «минута» по-русски: 1 минута, 2-4 минуты, 5+ минут. */
+static const char *minutesWord(int n) {
+    int a = n % 100;
+    int b = n % 10;
+    if (a >= 11 && a <= 14) return "МИНУТ";
+    if (b == 1) return "МИНУТА";
+    if (b >= 2 && b <= 4) return "МИНУТЫ";
+    return "МИНУТ";
+}
+
+static uint8_t calibratedCount() {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < 3; i++) if (settings.data.calMask & (1 << i)) n++;
+    return n;
+}
+
 /* ─────────────────────────── класс ─────────────────────────── */
 
 Menu::Menu()
     : currentScreen(SCREEN_SPLASH), menuCursor(0), calPointIndex(0),
       currentTemp(0), targetTemp(TEMP_DEFAULT), power(0), voltage(0),
       current(0), watts(0), sleeping(false), heatingOn(false), mode(0),
-      vibro(0), fault(false), reached(false),
+      vibro(0), fault(0), reached(false),
       editTemp(0), editSleepTemp(0), editSleepTimeout(0),
       editOffTimeout(0), editCalTemp(0), editBrightness(200),
       sleepField(0), editSleepValue(0),
@@ -100,7 +130,12 @@ Menu::Menu()
       editRollScreen(SCREEN_COUNT),
       showSetpointNow(false), prevShowSet(false),
       wasReached(false), reachedStartMs(0), lastSetChangeMs(0),
-      targetDirty(false), targetDirtyMs(0) {}
+      targetDirty(false), targetDirtyMs(0) {
+    pendingCmd = CMD_NONE;
+    toggleRow = 0xFF;
+    toastText = nullptr;
+    toastUntilMs = 0;
+}
 
 void Menu::begin() {
     targetTemp = settings.data.targetTemp;
@@ -139,10 +174,62 @@ int Menu::editValue() const {
     }
 }
 
+void Menu::errorBeep() {
+    if (settings.data.buzzerEnabled) tone(PIN_BUZZER, 400, 250);
+}
+
+void Menu::showToast(const char *text, uint32_t ms) {
+    toastText = text;
+    toastUntilMs = millis() + ms;
+    errorBeep();
+}
+
+/* Сохранение точки калибровки: пары «отсчёт АЦП - температура» должны
+ * монотонно расти, иначе перевод АЦП в градусы даст ерунду (а регулятор
+ * будет держать неверную температуру). */
+bool Menu::storeCalibrationPoint() {
+    uint16_t a[3];
+    int16_t  t[3];
+    uint8_t  n = 0;
+    for (uint8_t i = 0; i < 3; i++) {
+        if (i == calPointIndex) continue;
+        if (!(settings.data.calMask & (1 << i))) continue;
+        a[n] = settings.data.calADC[i];
+        t[n] = settings.data.calTemp[i];
+        n++;
+    }
+    a[n] = adcTempRaw;
+    t[n] = editCalTemp;
+    n++;
+    for (uint8_t i = 1; i < n; i++) {                 // сортировка по АЦП
+        uint16_t ka = a[i]; int16_t kt = t[i];
+        int8_t j = i - 1;
+        while (j >= 0 && a[j] > ka) { a[j + 1] = a[j]; t[j + 1] = t[j]; j--; }
+        a[j + 1] = ka; t[j + 1] = kt;
+    }
+    for (uint8_t i = 1; i < n; i++) {
+        if (a[i] < a[i - 1] + 5) {
+            showToast("ТОЧКА ЗАНЯТА|НУЖНА ДРУГАЯ ТЕМПЕРАТУРА");
+            return false;
+        }
+        if (t[i] < t[i - 1] + 5) {
+            showToast("ОШИБКА ТОЧКИ|ПРОВЕРЬТЕ ЗАМЕР ЖАЛА");
+            return false;
+        }
+    }
+    settings.data.calTemp[calPointIndex] = editCalTemp;
+    settings.data.calADC[calPointIndex]  = adcTempRaw;
+    settings.data.calMask |= (1 << calPointIndex);
+    settings.save();
+    return true;
+}
+
 void Menu::handleButtons() {
     ButtonEvent_t up = buttons.getEvent(BTN_ID_UP);
     ButtonEvent_t dn = buttons.getEvent(BTN_ID_DOWN);
     ButtonEvent_t en = buttons.getEvent(BTN_ID_ENTER);
+    const bool upGo = (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT);
+    const bool dnGo = (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT);
 
     switch (currentScreen) {
         case SCREEN_SPLASH:
@@ -153,13 +240,29 @@ void Menu::handleButtons() {
             break;
 
         case SCREEN_MAIN:
-            if (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT) {
-                changeTarget(targetTemp, TEMP_STEP, targetDirty, targetDirtyMs);
+            // Режим сна: любое нажатие только будит (уставку не трогаем).
+            if (mode == MODE_SLEEP &&
+                (up != BTN_EVENT_NONE || dn != BTN_EVENT_NONE ||
+                 en != BTN_EVENT_NONE)) {
+                pendingCmd = CMD_WAKE;
+                break;
+            }
+            if (upGo) {
+                changeTarget(targetTemp, stepFor(BTN_ID_UP, TEMP_STEP),
+                             targetDirty, targetDirtyMs);
                 lastSetChangeMs = millis();
             }
-            if (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT) {
-                changeTarget(targetTemp, -TEMP_STEP, targetDirty, targetDirtyMs);
+            if (dnGo) {
+                changeTarget(targetTemp, -stepFor(BTN_ID_DOWN, TEMP_STEP),
+                             targetDirty, targetDirtyMs);
                 lastSetChangeMs = millis();
+            }
+            if (en == BTN_EVENT_PRESS) {
+                if (showSetpointNow) {
+                    lastSetChangeMs = 0;                 // закрыть редактор уставки
+                } else {
+                    pendingCmd = CMD_TOGGLE_HEAT;        // включить / выключить нагрев
+                }
             }
             if (en == BTN_EVENT_LONG_PRESS) {
                 go(SCREEN_SETTINGS, true);
@@ -169,56 +272,58 @@ void Menu::handleButtons() {
             break;
 
         case SCREEN_SETTINGS: {
-            // В меню навигация наоборот: кнопка 1 (DN) — вверх по списку,
-            // кнопка 2 (UP) — вниз. В редакторах UP/DOWN остаются +/−.
-            const uint8_t items = 7;
-            if (up == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + 1) % items;
-                beep();
-            }
-            if (dn == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + items - 1) % items;
-                beep();
-            }
+            // «+» (UP, кнопка 2) - вниз по списку, «−» (DOWN, кнопка 1) - вверх.
+            if (upGo) { menuCursor = (menuCursor + 1) % SI_COUNT; beep(); }
+            if (dnGo) { menuCursor = (menuCursor + SI_COUNT - 1) % SI_COUNT; beep(); }
             if (en == BTN_EVENT_PRESS) {
                 beep();
                 switch (menuCursor) {
-                    case 0:
+                    case SI_TARGET:
                         go(SCREEN_SET_TEMP, true);
                         editTemp = targetTemp;
                         break;
-                    case 1:
+                    case SI_SLEEP:
                         go(SCREEN_SLEEP_CFG, true);
                         editSleepTemp = settings.data.sleepTemp;
                         editSleepTimeout = settings.data.sleepTimeout;
                         editOffTimeout = settings.data.offTimeout;
                         menuCursor = 0;
                         break;
-                    case 2:
+                    case SI_CALIB:
                         go(SCREEN_CALIBRATION, true);
                         calPointIndex = 0;
                         break;
-                    case 3:
+                    case SI_BRIGHT:
                         go(SCREEN_BRIGHT, true);
                         editBrightness = settings.data.brightness;
                         break;
-                    case 4:
+                    case SI_SOUND:
+                        toggleRow = SI_SOUND;
                         toggleFrom = settings.data.buzzerEnabled;
                         toggleStartMs = millis();
-                        settings.data.buzzerEnabled =
-                            !settings.data.buzzerEnabled;
+                        settings.data.buzzerEnabled = !settings.data.buzzerEnabled;
                         settings.save();
                         break;
-                    case 5:
+                    case SI_AUTOSTART:
+                        toggleRow = SI_AUTOSTART;
+                        toggleFrom = !settings.data.manualStart;
+                        toggleStartMs = millis();
+                        settings.data.manualStart = settings.data.manualStart ? 0 : 1;
+                        settings.save();
+                        break;
+                    case SI_RESET:
                         /* СБРОС выполняется только удержанием ENTER */
                         break;
-                    case 6:
+                    case SI_ABOUT:
                         go(SCREEN_ABOUT, true);
+                        break;
+                    case SI_BACK:
+                        go(SCREEN_MAIN, false);
                         break;
                 }
             }
             if (en == BTN_EVENT_LONG_PRESS) {
-                if (menuCursor == 5) {
+                if (menuCursor == SI_RESET) {
                     settings.resetToDefaults();
                     settings.save();
                     targetTemp = settings.data.targetTemp;
@@ -237,74 +342,81 @@ void Menu::handleButtons() {
         }
 
         case SCREEN_SET_TEMP:
-            if (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT) {
-                editTemp += TEMP_STEP;
+            if (upGo) {
+                editTemp += stepFor(BTN_ID_UP, TEMP_STEP);
                 if (editTemp > TEMP_MAX) editTemp = TEMP_MAX;
             }
-            if (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT) {
-                editTemp -= TEMP_STEP;
+            if (dnGo) {
+                editTemp -= stepFor(BTN_ID_DOWN, TEMP_STEP);
                 if (editTemp < TEMP_MIN) editTemp = TEMP_MIN;
             }
-            if (en == BTN_EVENT_PRESS || en == BTN_EVENT_LONG_PRESS) {
+            if (en == BTN_EVENT_PRESS) {                 // сохранить
                 targetTemp = editTemp;
                 settings.data.targetTemp = targetTemp;
                 settings.save();
                 targetDirty = false;
-                lastSetChangeMs = millis();
+                lastSetChangeMs = 0;
                 go(SCREEN_SETTINGS, false);
-                menuCursor = 0;
+                menuCursor = SI_TARGET;
+                beep();
+            }
+            if (en == BTN_EVENT_LONG_PRESS) {            // отмена
+                go(SCREEN_SETTINGS, false);
+                menuCursor = SI_TARGET;
                 beep();
             }
             break;
 
-        case SCREEN_SLEEP_CFG: {
-            // Навигация в меню: кнопка 1 (DN) — вверх, кнопка 2 (UP) — вниз.
-            const uint8_t items = 3;
-            if (up == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + 1) % items;
-                beep();
-            }
-            if (dn == BTN_EVENT_PRESS) {
-                menuCursor = (menuCursor + items - 1) % items;
-                beep();
-            }
+        case SCREEN_SLEEP_CFG:
+            if (upGo) { menuCursor = (menuCursor + 1) % SL_COUNT; beep(); }
+            if (dnGo) { menuCursor = (menuCursor + SL_COUNT - 1) % SL_COUNT; beep(); }
             if (en == BTN_EVENT_PRESS) {
-                sleepField = menuCursor;
-                if (sleepField == 0)      editSleepValue = editSleepTemp;
-                else if (sleepField == 1) editSleepValue = editSleepTimeout / 60;
-                else                      editSleepValue = editOffTimeout / 60;
-                go(SCREEN_SLEEP_EDIT, true);
                 beep();
+                if (menuCursor == SL_BACK) {
+                    go(SCREEN_SETTINGS, false);
+                    menuCursor = SI_SLEEP;
+                } else {
+                    sleepField = menuCursor;
+                    if (sleepField == SL_TEMP)       editSleepValue = editSleepTemp;
+                    else if (sleepField == SL_SLEEP) editSleepValue = editSleepTimeout / 60;
+                    else                             editSleepValue = editOffTimeout / 60;
+                    go(SCREEN_SLEEP_EDIT, true);
+                }
             }
             if (en == BTN_EVENT_LONG_PRESS) {
                 go(SCREEN_SETTINGS, false);
-                menuCursor = 1;
+                menuCursor = SI_SLEEP;
                 beep();
             }
             break;
-        }
 
         case SCREEN_SLEEP_EDIT: {
-            const int16_t step = (sleepField == 0) ? 10 : 1;
-            const int16_t lo   = (sleepField == 0) ? 50 : 1;
-            const int16_t hi   = (sleepField == 0) ? 300
-                               : (sleepField == 1 ? 30 : 60);
-
-            if (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT) {
-                editSleepValue += step;
+            // Выключение должно наступать позже сна, иначе сон никогда не включится.
+            const int16_t sleepMin = (int16_t)(editSleepTimeout / 60);
+            const int16_t step = (sleepField == SL_TEMP) ? 10 : 1;
+            const int16_t lo = (sleepField == SL_TEMP) ? 50
+                             : (sleepField == SL_SLEEP ? 1 : sleepMin + 1);
+            const int16_t hi = (sleepField == SL_TEMP) ? 300
+                             : (sleepField == SL_SLEEP ? 30 : 60);
+            if (upGo) {
+                editSleepValue += stepFor(BTN_ID_UP, step);
                 if (editSleepValue > hi) editSleepValue = hi;
             }
-            if (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT) {
-                editSleepValue -= step;
+            if (dnGo) {
+                editSleepValue -= stepFor(BTN_ID_DOWN, step);
                 if (editSleepValue < lo) editSleepValue = lo;
             }
             if (en == BTN_EVENT_PRESS) {
-                if (sleepField == 0) {
+                if (sleepField == SL_TEMP) {
                     editSleepTemp = editSleepValue;
                     settings.data.sleepTemp = editSleepValue;
-                } else if (sleepField == 1) {
+                } else if (sleepField == SL_SLEEP) {
                     editSleepTimeout = editSleepValue * 60;
                     settings.data.sleepTimeout = editSleepTimeout;
+                    if (editOffTimeout <= editSleepTimeout) {      // подвинуть выключение
+                        editOffTimeout = editSleepTimeout + 60;
+                        settings.data.offTimeout = editOffTimeout;
+                    }
                 } else {
                     editOffTimeout = editSleepValue * 60;
                     settings.data.offTimeout = editOffTimeout;
@@ -314,7 +426,7 @@ void Menu::handleButtons() {
                 menuCursor = sleepField;
                 beep();
             }
-            if (en == BTN_EVENT_LONG_PRESS) {
+            if (en == BTN_EVENT_LONG_PRESS) {            // отмена
                 go(SCREEN_SLEEP_CFG, false);
                 menuCursor = sleepField;
                 beep();
@@ -323,89 +435,84 @@ void Menu::handleButtons() {
         }
 
         case SCREEN_CALIBRATION:
-            // Навигация в меню: кнопка 1 (DN) — вверх, кнопка 2 (UP) — вниз.
-            if (up == BTN_EVENT_PRESS) {
-                calPointIndex = (calPointIndex + 1) % 3;
-                beep();
-            }
-            if (dn == BTN_EVENT_PRESS) {
-                calPointIndex = (calPointIndex + 2) % 3;
-                beep();
-            }
+            if (upGo) { calPointIndex = (calPointIndex + 1) % CAL_COUNT; beep(); }
+            if (dnGo) { calPointIndex = (calPointIndex + CAL_COUNT - 1) % CAL_COUNT; beep(); }
             if (en == BTN_EVENT_PRESS) {
-                go(SCREEN_CAL_POINT, true);
-                if (settings.data.calMask & (1 << calPointIndex)) {
-                    editCalTemp = settings.data.calTemp[calPointIndex];
+                if (calPointIndex == CAL_COUNT - 1) {            // «НАЗАД»
+                    go(SCREEN_SETTINGS, false);
+                    menuCursor = SI_CALIB;
                 } else {
-                    int t = ((int)currentTemp + 5) / 10 * 10;
-                    editCalTemp = (t < 20) ? 100 : t;
+                    go(SCREEN_CAL_POINT, true);
+                    if (settings.data.calMask & (1 << calPointIndex)) {
+                        editCalTemp = settings.data.calTemp[calPointIndex];
+                    } else {
+                        int t = ((int)currentTemp + 5) / 10 * 10;
+                        editCalTemp = (t < 20) ? 100 : t;
+                    }
                 }
                 beep();
             }
             if (en == BTN_EVENT_LONG_PRESS) {
                 go(SCREEN_SETTINGS, false);
-                menuCursor = 2;
+                menuCursor = SI_CALIB;
                 beep();
             }
             break;
 
         case SCREEN_CAL_POINT:
-            if (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT) {
-                editCalTemp += 10;
+            if (upGo) {
+                editCalTemp += stepFor(BTN_ID_UP, 5);
                 if (editCalTemp > 500) editCalTemp = 500;
             }
-            if (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT) {
-                editCalTemp -= 10;
+            if (dnGo) {
+                editCalTemp -= stepFor(BTN_ID_DOWN, 5);
                 if (editCalTemp < 20) editCalTemp = 20;
             }
             if (en == BTN_EVENT_PRESS) {
-                bool dup = false;
-                for (uint8_t i = 0; i < 3; i++) {
-                    if (i == calPointIndex) continue;
-                    if (!(settings.data.calMask & (1 << i))) continue;
-                    int dd = (int)settings.data.calADC[i] - (int)adcTempRaw;
-                    if (dd < 5 && dd > -5) dup = true;
-                }
-                if (!dup) {
-                    settings.data.calTemp[calPointIndex] = editCalTemp;
-                    settings.data.calADC[calPointIndex]  = adcTempRaw;
-                    settings.data.calMask |= (1 << calPointIndex);
-                    settings.save();
-                }
-                go(SCREEN_CALIBRATION, false);
-                beep();
+                if (storeCalibrationPoint()) {
+                    go(SCREEN_CALIBRATION, false);
+                    beep();
+                }                                                // иначе остаёмся: тост с причиной
             }
-            if (en == BTN_EVENT_LONG_PRESS) {
+            if (en == BTN_EVENT_LONG_PRESS) {            // отмена
                 go(SCREEN_CALIBRATION, false);
                 beep();
             }
             break;
 
         case SCREEN_BRIGHT:
-            if (up == BTN_EVENT_PRESS || up == BTN_EVENT_REPEAT) {
-                int v = editBrightness + 20;
+            if (upGo) {
+                int v = editBrightness + 26;                 // шаг ~10 %
                 if (v > 255) v = 255;
                 editBrightness = (uint8_t)v;
                 display.setBrightness(editBrightness);
             }
-            if (dn == BTN_EVENT_PRESS || dn == BTN_EVENT_REPEAT) {
-                int v = editBrightness - 20;
-                if (v < 40) v = 40;
+            if (dnGo) {
+                int v = editBrightness - 26;
+                if (v < 26) v = 26;
                 editBrightness = (uint8_t)v;
                 display.setBrightness(editBrightness);
             }
-            if (en == BTN_EVENT_PRESS || en == BTN_EVENT_LONG_PRESS) {
+            if (en == BTN_EVENT_PRESS) {                     // сохранить
                 settings.data.brightness = editBrightness;
                 settings.save();
                 go(SCREEN_SETTINGS, false);
-                menuCursor = 3;
+                menuCursor = SI_BRIGHT;
+                beep();
+            }
+            if (en == BTN_EVENT_LONG_PRESS) {                // отмена
+                display.setBrightness(settings.data.brightness);
+                go(SCREEN_SETTINGS, false);
+                menuCursor = SI_BRIGHT;
                 beep();
             }
             break;
 
         case SCREEN_ABOUT:
-            if (en == BTN_EVENT_PRESS || en == BTN_EVENT_LONG_PRESS) {
+            if (en == BTN_EVENT_PRESS || en == BTN_EVENT_LONG_PRESS ||
+                up != BTN_EVENT_NONE || dn != BTN_EVENT_NONE) {
                 go(SCREEN_SETTINGS, false);
+                menuCursor = SI_ABOUT;
                 beep();
             }
             break;
@@ -471,7 +578,7 @@ void Menu::update() {
     wasReached = reached;
 
     // Удержание ENTER на строке «СБРОС» — прогресс до события отпускания.
-    if (currentScreen == SCREEN_SETTINGS && menuCursor == 5 &&
+    if (currentScreen == SCREEN_SETTINGS && menuCursor == SI_RESET &&
         buttons.isPressed(BTN_ID_ENTER)) {
         if (!holdActive) {
             holdActive = true;
@@ -537,7 +644,35 @@ void Menu::draw() {
         }
     }
 
+    drawToast();
     display.update();
+}
+
+/* Всплывающее сообщение: «Заголовок|подсказка» в инвертированной плашке. */
+void Menu::drawToast() {
+    if (!toastText || millis() >= toastUntilMs) { toastText = nullptr; return; }
+    auto &u8 = display.getU8g2();
+    char title[40], hint[40];
+    const char *bar = strchr(toastText, '|');
+    size_t tl = bar ? (size_t)(bar - toastText) : strlen(toastText);
+    if (tl >= sizeof(title)) tl = sizeof(title) - 1;
+    memcpy(title, toastText, tl);
+    title[tl] = '\0';
+    snprintf(hint, sizeof(hint), "%s", bar ? bar + 1 : "");
+
+    u8.setDrawColor(0);
+    u8.drawBox(2, 3, 120, 26);
+    u8.setDrawColor(1);
+    u8.drawBox(4, 5, 116, 22);
+    u8.setFont(u8g2_font_7x13_t_cyrillic);
+    int tw = u8.getUTF8Width(title);
+    drawText(u8, 4 + (116 - tw) / 2, bar ? 16 : 20, title, u8g2_font_7x13_t_cyrillic, 0);
+    if (bar) {
+        u8.setFont(u8g2_font_5x7_t_cyrillic);
+        int hw = u8.getUTF8Width(hint);
+        drawText(u8, 4 + (116 - hw) / 2, 25, hint, u8g2_font_5x7_t_cyrillic, 0);
+    }
+    u8.setDrawColor(1);
 }
 
 /* ─────────────────────────── экраны ─────────────────────────── */
@@ -581,7 +716,7 @@ void Menu::drawMainScreen() {
     // Пока идёт регулировка, главный экран показывает редактор уставки —
     // точно такой же, как в меню (см. update() про окно и удержание).
     if (showSetpointNow) {
-        drawEditor(ic_thermo, "ЦЕЛЬ", targetTemp, "",
+        drawEditor(ic_thermo, "УСТАВКА", targetTemp, "",
                    TEMP_MIN, TEMP_MAX, nullptr, &rollSet);
         return;
     }
@@ -598,6 +733,11 @@ void Menu::drawMainScreen() {
     d.heating = heatingOn;
     d.reached = reached;
     d.fault   = fault;
+    {
+        int16_t sl = settings.data.sleepTemp;
+        d.target = sleeping ? (sl < targetTemp ? sl : targetTemp) : targetTemp;
+    }
+    d.calibrated = (calibratedCount() >= 2);
     d.reachedAgoMs = reached ? (now - reachedStartMs) : 100000;
     d.anim    = now;
 
@@ -652,7 +792,7 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
 
     float holdProg = 0.0f;
     if (holdActive) {
-        holdProg = clamp01((float)(now - holdStartMs) / 1000.0f);
+        holdProg = clamp01((float)(now - holdStartMs) / (float)BUTTON_LONG_MS);
     }
     float toggleProg = clamp01((float)(now - toggleStartMs) / 160.0f);
 
@@ -681,44 +821,72 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
         }
 
         drawBitmap(u8, 1, y + 1, *row.icon, fg);
-        {
-            // Подпись влево, значение вправо, зазор между ними >= 8 px.
-            // Не влезает — подпись бежит туда-сюда в своей зоне (прокрутка).
-            const uint8_t *font = u8g2_font_9x15_t_cyrillic;
-            int zoneX = (row.kind == LIST_TOGGLE)
-                            ? 98
-                            : 114 - valueTextWidth(row.value, font, u8);
-            int avail = zoneX - 16 - 6;
-            u8.setFont(font);
-            int labelW = u8.getUTF8Width(row.label);
-            if (labelW <= avail) {
-                drawText(u8, 16, y + 14, row.label, font, fg);
-            } else {
-                int off = marqueeOffset(labelW - avail, now);
-                int cy0 = y < 0 ? 0 : y;
-                int cy1 = y + 15 > 31 ? 31 : y + 15;
-                u8.setClipWindow(16, (uint8_t)cy0, (uint8_t)(zoneX - 9),
-                                 (uint8_t)cy1);
-                drawText(u8, 16 - off, y + 14, row.label, font, fg);
-                u8.setClipWindow(0, 0, 127, 31);
+
+        // Подпись влево, значение (или тумблер) вправо. Не влезает - выбранная
+        // строка «бежит» туда-сюда, остальные аккуратно обрезаются по символу.
+        const uint8_t *font = u8g2_font_9x15_t_cyrillic;
+        const bool hasValue = row.value && row.value[0];
+        const int valueRight = row.chevron ? 107 : 114;
+        int zoneX;
+        if (row.kind == LIST_TOGGLE)  zoneX = 102;
+        else if (hasValue)            zoneX = valueRight - valueTextWidth(row.value, font, u8);
+        else                          zoneX = row.chevron ? 110 : 118;
+        const int avail = zoneX - 16 - (row.chevron || hasValue || row.kind == LIST_TOGGLE ? 4 : 2);
+        u8.setFont(font);
+        int labelW = u8.getUTF8Width(row.label);
+        if (labelW <= avail) {
+            drawText(u8, 16, y + 14, row.label, font, fg);
+        } else if (i == cursor) {
+            int off = marqueeOffset(labelW - avail, now);
+            int cy0 = y < 0 ? 0 : y;
+            int cy1 = y + 15 > 31 ? 31 : y + 15;
+            u8.setClipWindow(16, (uint8_t)cy0, (uint8_t)(zoneX - 5), (uint8_t)cy1);
+            drawText(u8, 16 - off, y + 14, row.label, font, fg);
+            u8.setClipWindow(0, 0, 127, 31);
+        } else {
+            char cut[28];
+            int n = 0, w = 0;
+            const char *p = row.label;
+            while (*p && n < 24) {
+                int len = ((unsigned char)*p >= 0xC0) ? 2 : 1;
+                char one[3] = {0, 0, 0};
+                for (int k = 0; k < len && p[k]; k++) one[k] = p[k];
+                int cw = u8.getUTF8Width(one);
+                if (w + cw > avail) break;
+                for (int k = 0; k < len && p[k]; k++) cut[n++] = p[k];
+                w += cw;
+                p += len;
             }
+            cut[n] = '\0';
+            drawText(u8, 16, y + 14, cut, font, fg);
         }
 
+        if (row.chevron) drawChevron(u8, 110, y + 4, fg);
+
         if (row.kind == LIST_TOGGLE) {
-            bool on = settings.data.buzzerEnabled;
-            const int tx = 98, ty = y + 4;
+            // Тумблер: ВКЛ - залитая дорожка и ползунок справа, ВЫКЛ - рамка и
+            // ползунок слева. Анимируется только что переключённая строка.
+            const bool animating = (toggleRow == i) && toggleProg < 1.0f;
+            const bool on = row.on;
+            const bool from = animating ? (bool)toggleFrom : on;
+            const int tx = 102, ty = y + 4;
+            const int xL = tx + 1, xR = tx + 7;
+            int x0 = from ? xR : xL;
+            int x1 = on ? xR : xL;
+            int kx = x0 + (int)((x1 - x0) * toggleProg + (x1 >= x0 ? 0.5f : -0.5f));
+            bool fillTrack = animating ? (toggleProg >= 0.5f ? on : from) : on;
             u8.setDrawColor(fg);
-            u8.drawFrame(tx, ty, 17, 9);
-            int xOn = tx + 1, xOff = tx + 10;
-            int x0 = toggleFrom ? xOn : xOff;
-            int x1 = on ? xOn : xOff;
-            int kx = x0 + (int)((x1 - x0) * toggleProg + 0.5f);
-            if (x1 < x0) kx = x0 + (int)((x1 - x0) * toggleProg - 0.5f);
-            u8.drawBox(kx, ty + 1, 6, 7);
+            if (fillTrack) {
+                u8.drawBox(tx, ty, 13, 9);
+                u8.setDrawColor(fg ? 0 : 1);
+                u8.drawBox(kx, ty + 1, 5, 7);
+            } else {
+                u8.drawFrame(tx, ty, 13, 9);
+                u8.drawBox(kx, ty + 1, 5, 7);
+            }
             u8.setDrawColor(1);
-        } else {
-            drawValueTextR(u8, 114, y + 14, row.value,
-                           u8g2_font_9x15_t_cyrillic, fg);
+        } else if (hasValue) {
+            drawValueTextR(u8, valueRight, y + 14, row.value, font, fg);
         }
     }
 
@@ -735,29 +903,26 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
 }
 
 void Menu::drawSettingsMenu() {
-    char vals[7][16];
-    snprintf(vals[0], sizeof(vals[0]), "%d>", (int)targetTemp);
-    snprintf(vals[1], sizeof(vals[1]), "%d>", (int)settings.data.sleepTemp);
-    uint8_t ncal = 0;
-    for (uint8_t k = 0; k < 3; k++) {
-        if (settings.data.calMask & (1 << k)) ncal++;
-    }
-    snprintf(vals[2], sizeof(vals[2]), "%d/3>", (int)ncal);
-    snprintf(vals[3], sizeof(vals[3]), "%d>",
+    char vTarget[12], vBright[12];
+    snprintf(vTarget, sizeof(vTarget), "%d", (int)targetTemp);
+    snprintf(vBright, sizeof(vBright), "%d%%",
              (int)((uint16_t)settings.data.brightness * 100 / 255));
-    snprintf(vals[6], sizeof(vals[6]), "%s>", FW_VERSION);
 
-    const ListRow rows[7] = {
-        {&ic_thermo, "ТЕМПЕРАТУРА", vals[0], LIST_TEXT},
-        {&ic_moon, "СОН", vals[1], LIST_TEXT},
-        {&ic_target, "КАЛИБРОВКА", vals[2], LIST_TEXT},
-        {&ic_sun, "ЯРКОСТЬ", vals[3], LIST_TEXT},
-        {settings.data.buzzerEnabled ? &ic_sound_on : &ic_sound_off,
-         "ЗВУК", "", LIST_TOGGLE},
-        {&ic_trash, "СБРОС", "ДЕРЖИ", LIST_HOLD},
-        {&ic_chip, "СБОРКА", vals[6], LIST_TEXT},
+    const ListRow rows[SI_COUNT] = {
+        /* SI_TARGET    */ {&ic_thermo, "УСТАВКА", vTarget, LIST_TEXT, false, false},
+        /* SI_SLEEP     */ {&ic_moon, "СОН", "", LIST_TEXT, true, false},
+        /* SI_CALIB     */ {&ic_target, "КАЛИБРОВКА", "", LIST_TEXT, true, false},
+        /* SI_BRIGHT    */ {&ic_sun, "ЯРКОСТЬ", vBright, LIST_TEXT, false, false},
+        /* SI_SOUND     */ {settings.data.buzzerEnabled ? &ic_sound_on : &ic_sound_off,
+                            "ЗВУК", "", LIST_TOGGLE, false,
+                            (bool)settings.data.buzzerEnabled},
+        /* SI_AUTOSTART */ {&ic_play, "АВТОСТАРТ", "", LIST_TOGGLE, false,
+                            !settings.data.manualStart},
+        /* SI_RESET     */ {&ic_trash, "СБРОС", "ДЕРЖИ", LIST_HOLD, false, false},
+        /* SI_ABOUT     */ {&ic_chip, "О ПРИБОРЕ", "", LIST_TEXT, true, false},
+        /* SI_BACK      */ {&ic_back, "НАЗАД", "", LIST_TEXT, false, false},
     };
-    drawList(0, rows, 7, menuCursor);
+    drawList(0, rows, SI_COUNT, menuCursor);
 }
 
 static void drawTriUp(U8G2 &u8, int x, int y, bool filled) {
@@ -816,7 +981,7 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
         // Знак % — крупный глиф из той же таблицы, что и цифры.
         drawBigGlyph(u8, '%', 68, 11, 1);
     } else if (unit[0] != '\0') {
-        drawText(u8, 68, 26, unit, u8g2_font_7x13_t_cyrillic, 1);
+        drawText(u8, 68, 26, unit, u8g2_font_5x7_t_cyrillic, 1);
     }
 
     const char *lab = labelRight ? labelRight : label;
@@ -837,26 +1002,40 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     if (fillw > 0) u8.drawBox(bx + 1, by, fillw, 4);
     u8.setDrawColor(1);
 
-    drawTriUp(u8, 90, 24, buttons.isPressed(BTN_ID_UP));
-    drawTriDn(u8, 108, 24, buttons.isPressed(BTN_ID_DOWN));
+    drawTriUp(u8, 101, 24, buttons.isPressed(BTN_ID_UP));
+    drawTriDn(u8, 113, 24, buttons.isPressed(BTN_ID_DOWN));
+
+    // Подсказка по управлению (мелко, внизу слева), фразы сменяют друг друга.
+    const uint8_t *hf = u8g2_font_4x6_t_cyrillic;
+    const char *hint;
+    uint32_t ph = now / 2300;
+    if (roll) {
+        hint = "ВВОД: ГОТОВО";
+    } else if (currentScreen == SCREEN_CAL_POINT) {
+        static const char *cal[3] = {"ЗАМЕРЬТЕ ЖАЛО ПРИБОРОМ", "ВВОД: СОХРАНИТЬ",
+                                     "УДЕРЖИ ВВОД: ОТМЕНА"};
+        hint = cal[ph % 3];
+    } else {
+        static const char *std[2] = {"ВВОД: СОХРАНИТЬ", "УДЕРЖИ ВВОД: ОТМЕНА"};
+        hint = std[ph % 2];
+    }
+    drawText(u8, 1, 31, hint, hf, 1);
 }
 
 void Menu::drawSetTempScreen() {
-    drawEditor(ic_thermo, "ЦЕЛЬ", editTemp, "", TEMP_MIN, TEMP_MAX, nullptr);
+    drawEditor(ic_thermo, "УСТАВКА", editTemp, "", TEMP_MIN, TEMP_MAX, nullptr);
 }
 
 void Menu::drawSleepCfgScreen() {
-    char vals[3][20];
-    snprintf(vals[0], sizeof(vals[0]), "%d>", (int)editSleepTemp);
-    snprintf(vals[1], sizeof(vals[1]), "%dМИНУТ>", (int)(editSleepTimeout / 60));
-    snprintf(vals[2], sizeof(vals[2]), "%dМИНУТ>", (int)(editOffTimeout / 60));
-
-    const ListRow rows[3] = {
-        {&ic_thermo, "ТЕМПЕРАТУРА", vals[0], LIST_TEXT},
-        {&ic_moon, "СОН", vals[1], LIST_TEXT},
-        {&ic_power, "ВЫКЛЮЧЕНИЕ", vals[2], LIST_TEXT},
+    // Без значений в списке: длинные слова плюс значение не помещаются в
+    // 118 пикселей. Значения крупно показывает сам редактор.
+    const ListRow rows[SL_COUNT] = {
+        {&ic_thermo, "ТЕМПЕРАТУРА", "", LIST_TEXT, false, false},
+        {&ic_moon, "СОН", "", LIST_TEXT, false, false},
+        {&ic_power, "ВЫКЛЮЧЕНИЕ", "", LIST_TEXT, false, false},
+        {&ic_back, "НАЗАД", "", LIST_TEXT, false, false},
     };
-    drawList(1, rows, 3, menuCursor);
+    drawList(1, rows, SL_COUNT, menuCursor);
 }
 
 void Menu::drawSleepEditScreen() {
@@ -868,17 +1047,16 @@ void Menu::drawSleepEditScreen() {
 
     uint8_t f = sleepField;
     if (f > 2) f = 2;
-    drawEditor(*icons[f], labels[f], editSleepValue, units[f],
-               barMins[f], barMaxs[f], nullptr);
+    const char *unit = (f == 0) ? units[f] : minutesWord(editSleepValue);
+    int lo = (f == 2) ? (int)(editSleepTimeout / 60) + 1 : barMins[f];
+    drawEditor(*icons[f], labels[f], editSleepValue, unit,
+               lo, barMaxs[f], nullptr);
 }
 
 void Menu::drawCalibrationScreen() {
-    auto &u8 = display.getU8g2();
-
     if (currentScreen == SCREEN_CAL_POINT) {
-        char lab[16];
-        snprintf(lab, sizeof(lab), "ТОЧКА%d %d", calPointIndex + 1,
-                 (int)adcTempRaw);
+        char lab[24];
+        snprintf(lab, sizeof(lab), "ТОЧКА %d  %d", calPointIndex + 1, (int)adcTempRaw);
         drawEditor(ic_target, "", editCalTemp, "", 20, 500, lab);
         return;
     }
@@ -888,24 +1066,23 @@ void Menu::drawCalibrationScreen() {
     for (uint8_t i = 0; i < 3; i++) {
         snprintf(labs[i], sizeof(labs[i]), "ТОЧКА%d", i + 1);
         if (settings.data.calMask & (1 << i)) {
-            snprintf(vals[i], sizeof(vals[i]), "%d>",
-                     (int)settings.data.calTemp[i]);
+            snprintf(vals[i], sizeof(vals[i]), "%d°", (int)settings.data.calTemp[i]);
         } else {
-            snprintf(vals[i], sizeof(vals[i]), "-->");
+            snprintf(vals[i], sizeof(vals[i]), "--");
         }
     }
-    const ListRow rows[3] = {
-        {&ic_target, labs[0], vals[0], LIST_TEXT},
-        {&ic_target, labs[1], vals[1], LIST_TEXT},
-        {&ic_target, labs[2], vals[2], LIST_TEXT},
+    const ListRow rows[CAL_COUNT] = {
+        {&ic_target, labs[0], vals[0], LIST_TEXT, false, false},
+        {&ic_target, labs[1], vals[1], LIST_TEXT, false, false},
+        {&ic_target, labs[2], vals[2], LIST_TEXT, false, false},
+        {&ic_back, "НАЗАД", "", LIST_TEXT, false, false},
     };
-    (void)u8;
-    drawList(2, rows, 3, calPointIndex);
+    drawList(2, rows, CAL_COUNT, calPointIndex);
 }
 
 void Menu::drawBrightScreen() {
     int pct = (int)((uint16_t)editBrightness * 100 / 255);
-    drawEditor(ic_sun, "ЯРКОСТЬ", pct, "", 0, 100, nullptr);
+    drawEditor(ic_sun, "ЯРКОСТЬ", pct, "%", 10, 100, nullptr);
 }
 
 void Menu::drawAboutScreen() {
@@ -919,6 +1096,6 @@ void Menu::drawAboutScreen() {
 
     drawBitmap(u8, 1, 17, ic_iron, 1);
     drawText(u8, 15, 29, "ПАЯЛЬНИК", u8g2_font_7x13_t_cyrillic, 1);
-    snprintf(buf, sizeof(buf), "%.1f", (double)voltage);
+    snprintf(buf, sizeof(buf), "%.1f В", (double)voltage);
     drawTextR(u8, UI_RIGHT, 28, buf, u8g2_font_7x13_t_cyrillic, 1);
 }

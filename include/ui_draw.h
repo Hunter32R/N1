@@ -20,6 +20,13 @@
 void drawBitmap(U8G2 &u8, int x, int y, const Bitmap &b, uint8_t color,
                 int maxRows = 255);
 
+// Иконка, увеличенная в scale раз (пиксель -> квадрат scale x scale).
+void drawBitmapScaled(U8G2 &u8, int x, int y, const Bitmap &b, int scale,
+                      uint8_t color);
+
+// Стрелка-шеврон «>» 4x7 (пункт открывает подменю).
+void drawChevron(U8G2 &u8, int x, int y, uint8_t color);
+
 // Иконка для строки прогресса удержания: пиксели левее splitX рисуются
 // colorIn, правее — colorOut.
 void drawBitmapSplit(U8G2 &u8, int x, int y, const Bitmap &b,

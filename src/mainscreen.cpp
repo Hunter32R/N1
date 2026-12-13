@@ -3,8 +3,65 @@
 #include "icons.h"
 #include <stdio.h>
 
+/* Полноэкранное сообщение о неисправности: крупная мигающая иконка,
+ * заголовок и подсказка, что делать (словами, без сокращений). */
+static void renderFault(const MainScreenData &d, U8G2 &u8) {
+    const char *title;
+    const char *hint;
+    switch (d.fault) {
+        case FAULT_SENSOR:
+            title = "НЕТ ДАТЧИКА";  hint = "ПРОВЕРЬТЕ ЖАЛО";  break;
+        case FAULT_OVERTEMP:
+            title = "ПЕРЕГРЕВ";     hint = "НАГРЕВ ОТКЛЮЧЕН"; break;
+        default:
+            title = "НЕТ НАГРЕВА";  hint = "НАЖМИТЕ ВВОД";    break;
+    }
+    if (((d.anim / 450) % 2) == 0) {
+        drawBitmapScaled(u8, 4, 2, ic_warn, 2, 1);
+    }
+    drawText(u8, 36, 15, title, u8g2_font_7x13_t_cyrillic, 1);
+    drawText(u8, 36, 28, hint, u8g2_font_5x7_t_cyrillic, 1);
+}
+
 void renderMainScreen(const MainScreenData &d, U8G2 &u8) {
     char buf[20];
+
+    if (d.fault) {
+        renderFault(d, u8);
+        return;
+    }
+
+    /* ── строка состояния сверху по центру: слово слева, уставка справа ── */
+    {
+        const char *word = "ВЫКЛЮЧЕН";
+        switch (d.mode) {
+            case MODE_SOLDER: word = d.reached ? "ГОТОВО" : "НАГРЕВ"; break;
+            case MODE_SLEEP:  word = "СОН"; break;
+            case MODE_IDLE:   word = "ОЖИДАНИЕ"; break;
+            default:          word = "ВЫКЛЮЧЕН"; break;
+        }
+        const uint8_t *f5 = u8g2_font_5x7_t_cyrillic;
+        bool coldMode = (d.mode == MODE_IDLE || d.mode == MODE_OFF);
+        if (coldMode && d.tempShown > 55 && ((d.anim / 1500) % 2) == 1) {
+            // нагрев выключен, но жало ещё горячее: предупреждаем об ожоге
+            drawText(u8, 33, 7, "ЖАЛО ГОРЯЧЕЕ", f5, 1);
+        } else if (!d.calibrated && coldMode && ((d.anim / 2500) % 2) == 1) {
+            // подсказка вместо слова: температура без калибровки неточна
+            drawText(u8, 33, 7, "НУЖНА КАЛИБРОВКА", f5, 1);
+        } else {
+            drawText(u8, 33, 7, word, f5, 1);
+            snprintf(buf, sizeof(buf), "%d", (int)d.target);
+            u8.setFont(f5);
+            int tw = u8.getUTF8Width(buf);
+            int tx = 96 - tw;
+            drawText(u8, tx, 7, buf, f5, 1);
+            // маленькая стрелка «→» перед уставкой
+            u8.setDrawColor(1);
+            u8.drawHLine(tx - 6, 4, 4);
+            u8.drawPixel(tx - 4, 3);
+            u8.drawPixel(tx - 4, 5);
+        }
+    }
 
     /* ── слева сверху: только показания напряжения и тока, без значков
      * и без сокращений (верхнее число — вольты, нижнее — амперы) ── */
@@ -19,15 +76,13 @@ void renderMainScreen(const MainScreenData &d, U8G2 &u8) {
 
     {
         /* ── по центру: текущая температура ── */
-        drawBigNumber(u8, d.fault ? -1 : d.tempShown, 34, 9,
+        drawBigNumber(u8, d.tempShown, 34, 11,
                       d.rollFrom, d.rollProg, 1);
         // без °C: только сами цифры температуры
 
         /* ── иконка состояния справа от температуры ── */
         const int ix = 84, iy = 13;
-        if (d.fault) {
-            if (((d.anim / 350) % 2) == 0) drawBitmap(u8, ix, iy, ic_warn, 1);
-        } else if (d.mode == MODE_SOLDER && d.reached) {
+        if (d.mode == MODE_SOLDER && d.reached) {
             if (d.reachedAgoMs < 200) {
                 // «поп»: увеличенная (дублированная) галочка
                 drawBitmap(u8, ix, iy, ic_check, 1);

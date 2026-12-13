@@ -26,6 +26,14 @@ enum MainMode : uint8_t {
     MODE_SLEEP        // спящий режим (пониженная температура)
 };
 
+// Неисправности (полноэкранное сообщение)
+enum FaultCode : uint8_t {
+    FAULT_NONE = 0,
+    FAULT_SENSOR,     // нет датчика температуры (обрыв)
+    FAULT_OVERTEMP,   // перегрев
+    FAULT_NO_HEAT     // нагреватель не греет (блок до нажатия ENTER)
+};
+
 struct MainScreenData {
     int     tempShown;    // текущая температура в центре, °C; <0 — прочерки
     int     rollFrom;     // предыдущее значение для прокрутки цифр (возврат с уставки)
@@ -37,7 +45,9 @@ struct MainScreenData {
     uint8_t power;        // скважность нагрева 0..100
     bool    heating;      // ключ греет
     bool    reached;      // температура достигла уставки
-    bool    fault;        // нет датчика / перегрев
+    uint8_t fault;        // FaultCode
+    int16_t target;       // уставка текущего режима, °C
+    bool    calibrated;   // откалибровано не меньше двух точек
     uint32_t reachedAgoMs; // сколько мс назад достигнута уставка (для «поп»)
     uint32_t anim;        // millis() для анимаций
 };

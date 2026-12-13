@@ -295,6 +295,28 @@ void drawBitmap(U8G2 &u8, int x, int y, const Bitmap &b, uint8_t color,
     u8.setDrawColor(1);
 }
 
+void drawBitmapScaled(U8G2 &u8, int x, int y, const Bitmap &b, int scale,
+                      uint8_t color) {
+    u8.setDrawColor(color);
+    for (int r = 0; r < b.h; r++) {
+        const char *row = b.rows[r];
+        for (int cix = 0; cix < b.w; cix++) {
+            if (row[cix] == 'X') u8.drawBox(x + cix * scale, y + r * scale, scale, scale);
+        }
+    }
+    u8.setDrawColor(1);
+}
+
+void drawChevron(U8G2 &u8, int x, int y, uint8_t color) {
+    u8.setDrawColor(color);
+    static const int8_t pts[7][2] = {{0,0},{1,1},{2,2},{3,3},{2,4},{1,5},{0,6}};
+    for (int i = 0; i < 7; i++) {
+        u8.drawPixel(x + pts[i][0], y + pts[i][1]);
+        u8.drawPixel(x + pts[i][0] + (pts[i][0] < 3 ? 1 : 0), y + pts[i][1]);
+    }
+    u8.setDrawColor(1);
+}
+
 void drawBitmapSplit(U8G2 &u8, int x, int y, const Bitmap &b,
                      int splitX, uint8_t colorIn, uint8_t colorOut) {
     for (int r = 0; r < b.h; r++) {
@@ -433,9 +455,14 @@ int drawBigNumber(U8G2 &u8, int value, int x, int y,
     // выравниваем старое вправо пробелами
     char oldpad[8];
     int pad = len - olen;
-    for (int i = 0; i < pad; i++) oldpad[i] = ' ';
-    strcpy(oldpad + pad, sold);
-    if (pad < 0) strcpy(oldpad, sold + (-pad));
+    if (pad >= 0) {
+        for (int i = 0; i < pad; i++) oldpad[i] = ' ';
+        strcpy(oldpad + pad, sold);
+    } else {
+        // старое число длиннее нового: берём его хвост (раньше здесь писали
+        // в oldpad[-1...] - выход за начало массива)
+        strcpy(oldpad, sold + (-pad));
+    }
 
     bool rolling = (oldValue >= 0 || value < 0) && prog < 1.0f;
     bool inc = false;

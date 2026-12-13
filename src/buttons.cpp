@@ -1,76 +1,83 @@
 #include "buttons.h"
 #include "pins.h"
 #include "config.h"
+#include <string.h>
 
 Buttons buttons;
 
 Buttons::Buttons() {
     // Кнопка 1 (PB9) — «меньше» (DOWN), кнопка 2 (PB8) — «больше» (UP),
     // кнопка 3 (PB4) — Enter/Menu. Вся логика UI работает с UP/DOWN.
+    memset(btn, 0, sizeof(btn));
     btn[BTN_ID_UP].pin    = PIN_BTN2;   // PB8, кнопка 2: больше / +
     btn[BTN_ID_DOWN].pin  = PIN_BTN1;   // PB9, кнопка 1: меньше / -
     btn[BTN_ID_ENTER].pin = PIN_BTN3;   // PB4, кнопка 3: Enter/Menu
+    btn[BTN_ID_UP].autoRepeat = true;
+    btn[BTN_ID_DOWN].autoRepeat = true;
+    btn[BTN_ID_ENTER].autoRepeat = false;
 }
 
 void Buttons::begin() {
     // Кнопки: при нажатии подают +3.3V через общий резистор 1кОм
     // В покое: LOW (подтяжка к GND), при нажатии: HIGH
-    
     for (int i = 0; i < BTN_COUNT; i++) {
         pinMode(btn[i].pin, INPUT_PULLDOWN);
-        
-        btn[i].currentState = LOW;
-        btn[i].lastState = LOW;
-        btn[i].eventConsumed = true;
-        btn[i].pressTime = 0;
-        btn[i].lastRepeatTime = 0;
+        btn[i].stable = false;
+        btn[i].lastRaw = false;
+        btn[i].longSent = false;
+        btn[i].changeMs = millis();
+        btn[i].downMs = 0;
+        btn[i].lastRepeatMs = 0;
+        btn[i].repeats = 0;
         btn[i].event = BTN_EVENT_NONE;
     }
 }
 
 void Buttons::update() {
     uint32_t now = millis();
-    
+
     for (int i = 0; i < BTN_COUNT; i++) {
-        bool raw = digitalRead(btn[i].pin);
-        
-        if (raw != btn[i].lastState) {
-            btn[i].pressTime = now;
+        ButtonState &b = btn[i];
+        bool raw = (digitalRead(b.pin) == HIGH);
+
+        if (raw != b.lastRaw) {
+            b.lastRaw = raw;
+            b.changeMs = now;
         }
-        
-        if ((now - btn[i].pressTime) > DEBOUNCE_MS) {
-            if (raw != btn[i].currentState) {
-                btn[i].currentState = raw;
-                
-                if (raw == HIGH) {
-                    // Нажата (+3.3V через резистор)
-                    btn[i].pressTime = now;
-                    btn[i].eventConsumed = false;
-                } else {
-                    // Отпущена (подтяжка к GND)
-                    if (!btn[i].eventConsumed) {
-                        btn[i].event = BTN_EVENT_PRESS;
-                    }
-                }
-            }
-            
-            if (btn[i].currentState == HIGH) {
-                uint32_t held = now - btn[i].pressTime;
-                
-                if (held > 1000 && !btn[i].eventConsumed) {
-                    btn[i].event = BTN_EVENT_LONG_PRESS;
-                    btn[i].eventConsumed = true;
-                    btn[i].lastRepeatTime = now;
-                } else if (held > 1000 && btn[i].eventConsumed) {
-                    if ((now - btn[i].lastRepeatTime) > BUTTON_REPEAT_MS) {
-                        btn[i].event = BTN_EVENT_REPEAT;
-                        btn[i].lastRepeatTime = now;
-                    }
-                }
+
+        // Антидребезг: уровень должен продержаться DEBOUNCE_MS.
+        if (raw != b.stable && (now - b.changeMs) >= DEBOUNCE_MS) {
+            b.stable = raw;
+            if (b.stable) {
+                b.downMs = now;
+                b.lastRepeatMs = now;
+                b.longSent = false;
+                b.repeats = 0;
+                if (b.autoRepeat) b.event = BTN_EVENT_PRESS;      // сразу
+            } else {
+                // отпускание: короткое нажатие ENTER, если не было долгого
+                if (!b.autoRepeat && !b.longSent) b.event = BTN_EVENT_PRESS;
             }
         }
-        
-        btn[i].lastState = raw;
+
+        if (b.stable) {
+            uint32_t held = now - b.downMs;
+            if (b.autoRepeat) {
+                if (held >= BUTTON_REPEAT_START_MS) {
+                    uint32_t interval = (held >= BUTTON_REPEAT_FAST_AFTER_MS)
+                                            ? BUTTON_REPEAT_FAST_MS
+                                            : BUTTON_REPEAT_SLOW_MS;
+                    if ((now - b.lastRepeatMs) >= interval) {
+                        b.lastRepeatMs = now;
+                        if (b.repeats < 65535) b.repeats++;
+                        if (b.event == BTN_EVENT_NONE) b.event = BTN_EVENT_REPEAT;
+                    }
+                }
+            } else if (!b.longSent && held >= BUTTON_LONG_MS) {
+                b.longSent = true;
+                b.event = BTN_EVENT_LONG_PRESS;
+            }
+        }
     }
 }
 
@@ -83,5 +90,15 @@ ButtonEvent_t Buttons::getEvent(ButtonId_t id) {
 
 bool Buttons::isPressed(ButtonId_t id) {
     if (id >= BTN_COUNT) return false;
-    return btn[id].currentState == HIGH;
+    return btn[id].stable;
+}
+
+uint32_t Buttons::heldMs(ButtonId_t id) {
+    if (id >= BTN_COUNT || !btn[id].stable) return 0;
+    return millis() - btn[id].downMs;
+}
+
+uint16_t Buttons::repeatCount(ButtonId_t id) {
+    if (id >= BTN_COUNT) return 0;
+    return btn[id].repeats;
 }

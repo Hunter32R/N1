@@ -37,6 +37,13 @@ bool sensorFault = false;
 bool overTemp = false;
 bool tempReached = false;
 
+// Неисправности: код для экрана, защёлка «нет нагрева» (до подтверждения ENTER)
+uint8_t faultCode = FAULT_NONE;
+bool noHeatLatched = false;
+bool noHeatTiming = false;
+uint32_t noHeatStartMs = 0;
+float noHeatRefTemp = 0.0f;
+
 // Датчик вибрации: активность и «уровень» 0..3 для анимации волн.
 // Полярность покоя определяется калибровкой при старте (см. updateVibro):
 // уровень пина в покое запоминается, активным считается отклонение от него.
@@ -233,116 +240,230 @@ void beep(uint16_t freq = BUZZER_FREQ_HZ, uint16_t ms = BUZZER_BEEP_MS) {
     }
 }
 
-void updateStateMachine() {
-    bool anyButtonPressed = buttons.isPressed(BTN_ID_UP) || 
-                            buttons.isPressed(BTN_ID_DOWN) || 
-                            buttons.isPressed(BTN_ID_ENTER);
-    
-    if (vibroActive || anyButtonPressed) {
-        lastActivityMs = millis();
+/* Очередь отложенных сигналов: вместо блокирующих delay() в основном цикле. */
+struct QueuedBeep { uint32_t at; uint16_t freq; uint16_t ms; };
+static QueuedBeep beepQueue[4];
+
+static void beepLater(uint32_t delayMs, uint16_t freq, uint16_t ms) {
+    for (auto &q : beepQueue) {
+        if (!q.at) {
+            q.at = millis() + delayMs;
+            if (!q.at) q.at = 1;
+            q.freq = freq;
+            q.ms = ms;
+            return;
+        }
     }
-    
-    uint32_t idleTime = (millis() - lastActivityMs) / 1000;
-    
+}
+
+static void serviceBeeps() {
+    uint32_t now = millis();
+    for (auto &q : beepQueue) {
+        if (q.at && (int32_t)(now - q.at) >= 0) {
+            q.at = 0;
+            beep(q.freq, q.ms);
+        }
+    }
+}
+
+/* Целевая температура текущего режима. В режиме сна температура сна
+ * не может быть выше рабочей уставки (иначе «сон» грел бы сильнее). */
+static float currentSetpoint() {
+    float target = settings.data.targetTemp;
+    if (systemState == STATE_SLEEP) {
+        float sl = settings.data.sleepTemp;
+        return sl < target ? sl : target;
+    }
+    return target;
+}
+
+static void startHeating() {
+    systemState = STATE_HEATING;
+    pid.reset();
+    noHeatTiming = false;
+    lastActivityMs = millis();
+    beep();
+}
+
+static void stopHeating(bool manual) {
+    systemState = STATE_OFF;
+    heater.off();
+    pid.reset();
+    noHeatTiming = false;
+    if (manual) beep(1500, 120);
+    else        beep(1500, 250);
+}
+
+/*
+ * Автомат состояний:
+ *   ОЖИДАНИЕ (после включения) --ENTER или (автостарт) вибрация--> НАГРЕВ
+ *   НАГРЕВ  --ENTER--> ВЫКЛЮЧЕН        --нет движения sleepTimeout--> СОН
+ *   СОН     --любая кнопка / вибрация--> НАГРЕВ    --offTimeout--> ВЫКЛЮЧЕН
+ *   ВЫКЛЮЧЕН (вручную или по таймеру) --только ENTER--> НАГРЕВ
+ * Нагрев не включается сам после выключения: случайная тряска стола
+ * не должна включить паяльник.
+ */
+void updateStateMachine() {
+    uint32_t now = millis();
+    bool anyButtonPressed = buttons.isPressed(BTN_ID_UP) ||
+                            buttons.isPressed(BTN_ID_DOWN) ||
+                            buttons.isPressed(BTN_ID_ENTER);
+
+    if (vibroActive || anyButtonPressed) {
+        lastActivityMs = now;
+    }
+
+    uint32_t idleTime = (now - lastActivityMs) / 1000;
+    MenuCmd cmd = menu.takeCommand();
+
+    // Зафиксированная неисправность: нагрев заблокирован, ENTER подтверждает.
+    if (noHeatLatched) {
+        heater.off();
+        if (cmd == CMD_TOGGLE_HEAT) {
+            noHeatLatched = false;
+            systemState = STATE_OFF;
+            beep();
+        }
+        return;
+    }
+
     switch (systemState) {
         case STATE_IDLE:
-            if (vibroActive || anyButtonPressed) {
-                systemState = STATE_HEATING;
-                pid.reset();
-                beep();
-            }
             heater.off();
+            if (cmd == CMD_TOGGLE_HEAT ||
+                (!settings.data.manualStart && vibroActive)) {
+                startHeating();
+            }
             break;
-            
+
         case STATE_HEATING:
+            if (cmd == CMD_TOGGLE_HEAT) {
+                stopHeating(true);
+                break;
+            }
             if (idleTime >= settings.data.offTimeout) {
-                systemState = STATE_OFF;
-                heater.off();
-                beep(1500, 200);
+                stopHeating(false);
                 break;
             }
             if (idleTime >= settings.data.sleepTimeout) {
                 systemState = STATE_SLEEP;
                 beep();
-                break;
             }
             break;
-            
+
         case STATE_SLEEP:
-            if (vibroActive || anyButtonPressed) {
+            if (cmd != CMD_NONE || vibroActive) {
                 systemState = STATE_HEATING;   // интеграл ПИД сохраняем
+                lastActivityMs = now;
                 beep();
                 break;
             }
             if (idleTime >= settings.data.offTimeout) {
-                systemState = STATE_OFF;
-                heater.off();
-                beep(1500, 200);
+                stopHeating(false);
             }
             break;
-            
+
         case STATE_OFF:
             heater.off();
-            if (vibroActive || anyButtonPressed) {
-                systemState = STATE_HEATING;
-                pid.reset();
-                beep();
-            }
+            if (cmd == CMD_TOGGLE_HEAT) startHeating();
             break;
     }
 }
 
-void updateHeater(float dt) {
-    float setpoint;
+/* Код неисправности для экрана (приоритет: датчик, перегрев, нет нагрева). */
+static void updateFaultCode() {
+    uint8_t code = FAULT_NONE;
+    if (sensorFault)        code = FAULT_SENSOR;
+    else if (overTemp)      code = FAULT_OVERTEMP;
+    else if (noHeatLatched) code = FAULT_NO_HEAT;
 
-    switch (systemState) {
-        case STATE_HEATING:
-            setpoint = settings.data.targetTemp;
-            break;
-        case STATE_SLEEP:
-            setpoint = settings.data.sleepTemp;
-            break;
-        default:
-            heater.off();
-            pid.reset();
-            menu.setPower(0);
-            menu.setHeatingOn(false);
-            return;
+    static uint8_t lastCode = FAULT_NONE;
+    if (code != FAULT_NONE && code != lastCode) {          // три тревожных сигнала
+        beep(400, 300);
+        beepLater(450, 400, 300);
+        beepLater(900, 400, 300);
     }
+    lastCode = code;
+    faultCode = code;
+}
 
-    if (sensorFault || overTemp) {
+void updateHeater(float dt) {
+    updateFaultCode();
+
+    bool active = (systemState == STATE_HEATING || systemState == STATE_SLEEP);
+    if (!active || faultCode != FAULT_NONE) {
         heater.off();
         pid.reset();
+        noHeatTiming = false;
         menu.setPower(0);
         menu.setHeatingOn(false);
         return;
     }
 
-    float output = pid.compute(setpoint, currentTemp, dt);
+    float output = pid.compute(currentSetpoint(), currentTemp, dt);
+
+    // «Нагрев не греет»: почти полная мощность долго, а температура не растёт
+    // (оборван нагреватель или датчик не чувствует жало). Тогда регулятор
+    // слепо держал бы 100 % мощности - блокируем до подтверждения ENTER.
+    uint32_t now = millis();
+    bool full = output >= PID_OUT_MAX * NOHEAT_POWER_PCT / 100.0f;
+    if (full && currentTemp < NOHEAT_MAX_TEMP_C) {
+        if (!noHeatTiming) {
+            noHeatTiming = true;
+            noHeatStartMs = now;
+            noHeatRefTemp = currentTemp;
+        } else if (currentTemp - noHeatRefTemp >= NOHEAT_MIN_RISE_C) {
+            noHeatStartMs = now;                 // температура растёт - всё нормально
+            noHeatRefTemp = currentTemp;
+        } else if (now - noHeatStartMs >= NOHEAT_TIME_S * 1000UL) {
+            noHeatLatched = true;
+            noHeatTiming = false;
+            systemState = STATE_OFF;
+            heater.off();
+            pid.reset();
+            menu.setPower(0);
+            menu.setHeatingOn(false);
+            updateFaultCode();
+            return;
+        }
+    } else {
+        noHeatTiming = false;
+    }
+
     heater.setPower((uint16_t)output);
 
     menu.setPower((uint8_t)(output / 10.0f));
     menu.setHeatingOn(output > 10.0f);
 }
 
+/* Сигнал «температура достигнута»: один раз при входе в зону +-5 °C.
+ * После смены уставки или большого отклонения защёлка сбрасывается. */
 void checkTempReached() {
-    static bool wasReached = false;
-    static SystemState_t lastState = STATE_IDLE;
-    
-    float setpoint = (systemState == STATE_HEATING) ? settings.data.targetTemp : settings.data.sleepTemp;
-    bool reached = (abs((int)currentTemp - (int)setpoint) < 5) && 
-                   (systemState == STATE_HEATING || systemState == STATE_SLEEP);
-    
-    if (reached && !wasReached && lastState != systemState) {
-        beep(2000, 150);
-        delay(50);
-        beep(2500, 150);
+    static bool latched = false;
+    static float lastSp = 0.0f;
+
+    bool active = (systemState == STATE_HEATING || systemState == STATE_SLEEP) &&
+                  faultCode == FAULT_NONE;
+    float sp = currentSetpoint();
+    bool inBand = active && fabsf(currentTemp - sp) < 5.0f;
+
+    if (!active) latched = false;
+    if (fabsf(sp - lastSp) >= 5.0f) {            // уставка изменилась (или режим сменился)
+        lastSp = sp;
+        latched = inBand;
     }
-    
-    tempReached = reached;
-    menu.setReached(reached);
-    wasReached = reached;
-    lastState = systemState;
+    if (active && fabsf(currentTemp - sp) > 15.0f) latched = false;
+
+    if (inBand && !latched) {
+        latched = true;
+        if (systemState == STATE_HEATING) {
+            beep(2000, 150);
+            beepLater(220, 2500, 150);
+        }
+    }
+
+    tempReached = inBand;
+    menu.setReached(inBand);
 }
 
 void setup() {
@@ -351,6 +472,12 @@ void setup() {
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_AFIO_CLK_ENABLE();
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
+
+    // Нагреватель - в первую очередь: пока ножка «висит» (до heater.begin()),
+    // затвор силового ключа не должен оставаться без уровня.
+    pinMode(PIN_HEATER, OUTPUT);
+    digitalWrite(PIN_HEATER, LOW);
+
     delay(10);
     
     pinMode(PIN_BUZZER, OUTPUT);
@@ -445,6 +572,7 @@ void loop() {
     }
     
     buttons.update();
+    serviceBeeps();
 
     // Датчик вибрации — опрашиваем на каждом проходе (цикл теперь быстрый).
     updateVibro();
@@ -473,7 +601,7 @@ void loop() {
 
         updateHeater(dt);
         checkTempReached();
-        menu.setFault(sensorFault || overTemp);
+        menu.setFault(faultCode);
     }
 
     if (now - lastDisplayMs >= 30) {

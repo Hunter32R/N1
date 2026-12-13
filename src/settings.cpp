@@ -24,7 +24,7 @@ void Settings::resetToDefaults() {
     data.brightness = 200;
     data.buzzerEnabled = 1;
     data.calMask = 0;
-    data.reserved = 0;
+    data.manualStart = 0;
     data.calADC[0] = CAL_POINT1_ADC;
     data.calADC[1] = CAL_POINT2_ADC;
     data.calADC[2] = CAL_POINT3_ADC;
@@ -55,7 +55,23 @@ void Settings::load() {
 
 void Settings::save() {
     data.crc32 = calcCRC32(&data);
-    EEPROM.put(SETTINGS_ADDR, data);
+
+    /*
+     * EEPROM.put() у STM32duino пишет байт за байтом, и КАЖДЫЙ изменившийся
+     * байт стирает и перезаписывает страницу флеша (десятки мс остановки МК
+     * и износ). Поэтому собираем изменения в RAM-буфере и сбрасываем во флеш
+     * один раз - и только если что-то реально изменилось.
+     */
+    const uint8_t *p = (const uint8_t *)&data;
+    eeprom_buffer_fill();
+    bool changed = false;
+    for (size_t i = 0; i < sizeof(Settings_t); i++) {
+        if (eeprom_buffered_read_byte(SETTINGS_ADDR + i) != p[i]) {
+            eeprom_buffered_write_byte(SETTINGS_ADDR + i, p[i]);
+            changed = true;
+        }
+    }
+    if (changed) eeprom_buffer_flush();
 }
 
 bool Settings::isMagicValid() const {

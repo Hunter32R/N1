@@ -338,3 +338,40 @@ static const char *const ic_flame_splash_rows[] = {
     "........XX........",
 };
 static const Bitmap ic_flame_splash = {ic_flame_splash_rows, 18, 22};
+
+static const char *const ic_back_rows[] = {
+    "............",
+    "............",
+    "............",
+    "....X.......",
+    "...XX.......",
+    "..XXX.......",
+    ".XXXXXXXXXX.",
+    ".XXXXXXXXXX.",
+    "..XXX.......",
+    "...XX.......",
+    "....X.......",
+    "............",
+    "............",
+    "............",
+};
+static const Bitmap ic_back = {ic_back_rows, 12, 14};
+
+static const char *const ic_play_rows[] = {
+    "............",
+    "............",
+    "...X........",
+    "...XXX......",
+    "...XXXXX....",
+    "...XXXXXXX..",
+    "...XXXXXXXX.",
+    "...XXXXXXX..",
+    "...XXXXX....",
+    "...XXX......",
+    "...X........",
+    "............",
+    "............",
+    "............",
+};
+static const Bitmap ic_play = {ic_play_rows, 12, 14};
+

@@ -1,6 +1,6 @@
 #pragma once
 
-#define FW_VERSION      "1.7.3"
+#define FW_VERSION      "1.8.0"
 #define FW_DATE         __DATE__
 
 // === PID регулятор (выход 0..999 = скважность ШИМ) ===
@@ -56,8 +56,23 @@
 // === Защита ===
 #define SENSOR_OPEN_ADC     4085   // АЦП выше этого = обрыв датчика, нагрев выключен
 #define OVERTEMP_CUTOFF     500.0f // выше - нагрев выключен до остывания на 30 °C
+// «Нет нагрева»: мощность >= NOHEAT_POWER_PCT непрерывно NOHEAT_TIME_S секунд,
+// а температура выросла меньше чем на NOHEAT_MIN_RISE_C - нагреватель оборван
+// или датчик не греется вместе с жалом. Нагрев блокируется до нажатия ENTER.
+#define NOHEAT_POWER_PCT    90
+#define NOHEAT_TIME_S       20
+#define NOHEAT_MIN_RISE_C   10.0f
+#define NOHEAT_MAX_TEMP_C   200.0f   // выше - большая тепловая нагрузка допустима, не считаем
 #define DEBOUNCE_MS         30
-#define BUTTON_REPEAT_MS    150
+
+// === Кнопки ===
+// «+» / «−» срабатывают сразу при нажатии, при удержании идёт автоповтор
+// с ускорением. ENTER: короткое нажатие - по отпусканию, долгое - по удержанию.
+#define BUTTON_LONG_MS              700
+#define BUTTON_REPEAT_START_MS      400
+#define BUTTON_REPEAT_SLOW_MS       140
+#define BUTTON_REPEAT_FAST_MS       60
+#define BUTTON_REPEAT_FAST_AFTER_MS 1600
 
 // === Дисплей ===
 #define DISPLAY_WIDTH   128

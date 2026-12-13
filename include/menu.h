@@ -26,8 +26,17 @@ enum ListKind : uint8_t {
 struct ListRow {
     const Bitmap *icon;
     const char *label;
-    const char *value;   // текстовое значение (для LIST_TEXT/LIST_HOLD)
+    const char *value;   // текстовое значение (для LIST_TEXT/LIST_HOLD), может быть ""
     uint8_t kind;
+    bool chevron;        // стрелка «>»: пункт открывает подменю
+    bool on;             // состояние тумблера (LIST_TOGGLE)
+};
+
+// Команды главному автомату (main.cpp), которые выдаёт интерфейс.
+enum MenuCmd : uint8_t {
+    CMD_NONE = 0,
+    CMD_TOGGLE_HEAT,     // короткое ENTER на главном экране: включить / выключить нагрев
+    CMD_WAKE             // любая кнопка в режиме сна: проснуться (уставку не менять)
 };
 
 // Прокрутка крупного числа («одометр»)
@@ -54,8 +63,10 @@ public:
     void setHeatingOn(bool h) { heatingOn = h; }
     void setMode(uint8_t m) { mode = m; }          // MainMode из mainscreen.h
     void setVibro(uint8_t v) { vibro = v; }
-    void setFault(bool f) { fault = f; }
+    void setFault(uint8_t f) { fault = f; }          // FaultCode из mainscreen.h
     void setReached(bool r) { reached = r; }
+    MenuCmd takeCommand() { MenuCmd c = pendingCmd; pendingCmd = CMD_NONE; return c; }
+    bool isMainScreen() const { return currentScreen == SCREEN_MAIN; }
 
 private:
     void drawSplash();
@@ -74,6 +85,10 @@ private:
                   uint8_t cursor);
     void handleButtons();
     void beep();
+    void errorBeep();
+    void showToast(const char *text, uint32_t ms = 1600);
+    void drawToast();
+    bool storeCalibrationPoint();
     void go(Screen_t s, bool forward = true);
     void captureTransOld();
     int editValue() const;
@@ -92,8 +107,9 @@ private:
     bool heatingOn;
     uint8_t mode;
     uint8_t vibro;
-    bool fault;
+    uint8_t fault;
     bool reached;
+    MenuCmd pendingCmd;
 
     int16_t editTemp;
     int16_t editSleepTemp;
@@ -124,9 +140,14 @@ private:
     int16_t animFromFirst4;  // первая строка *4 в начале анимации
     int16_t animFromHlY4;    // Y подсветки *4 в начале анимации
 
-    // Тумблер звука
+    // Тумблеры (звук, автостарт): какая строка переключена последней
+    uint8_t toggleRow;
     bool toggleFrom;
     uint32_t toggleStartMs;
+
+    // Всплывающее сообщение (ошибка ввода и т.п.)
+    const char *toastText;
+    uint32_t toastUntilMs;
 
     // Удержание «СБРОС»
     bool holdActive;
