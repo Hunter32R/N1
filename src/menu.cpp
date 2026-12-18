@@ -15,6 +15,10 @@ Menu menu;
 
 // Усреднённый отсчёт АЦП датчика температуры (обновляется в main.cpp)
 extern uint16_t adcTempRaw;
+extern uint16_t temperatureToAdc(float temp);   // main.cpp: обратная калибровка
+
+// Фиксированные температуры калибровочных точек.
+static const int16_t CAL_TEMPS[3] = {CAL_POINT1_TEMP, CAL_POINT2_TEMP, CAL_POINT3_TEMP};
 
 /* ─────────────────────────── помощники ─────────────────────────── */
 
@@ -117,7 +121,7 @@ Menu::Menu()
       current(0), watts(0), sleeping(false), heatingOn(false), mode(0),
       vibro(0), fault(0), reached(false),
       editTemp(0), editSleepTemp(0), editSleepTimeout(0),
-      editOffTimeout(0), editCalTemp(0), editBrightness(200),
+      editOffTimeout(0), editCalAdc(0), editBrightness(200),
       sleepField(0), editSleepValue(0),
       splashStartMs(0),
       transFrom(SCREEN_MAIN), transStartMs(0), transForward(true),
@@ -131,6 +135,8 @@ Menu::Menu()
       showSetpointNow(false), prevShowSet(false),
       wasReached(false), reachedStartMs(0), lastSetChangeMs(0),
       targetDirty(false), targetDirtyMs(0) {
+    lastInputMs = 0;
+    calStableMs = 0;
     pendingCmd = CMD_NONE;
     toggleRow = 0xFF;
     toastText = nullptr;
@@ -167,7 +173,7 @@ int Menu::editValue() const {
     switch (currentScreen) {
         case SCREEN_SET_TEMP:  return editTemp;
         case SCREEN_SLEEP_EDIT: return editSleepValue;
-        case SCREEN_CAL_POINT: return editCalTemp;
+        case SCREEN_CAL_POINT: return editCalAdc;
         case SCREEN_BRIGHT:
             return (int)((uint16_t)editBrightness * 100 / 255);
         default: return 0;
@@ -184,41 +190,43 @@ void Menu::showToast(const char *text, uint32_t ms) {
     errorBeep();
 }
 
-/* Сохранение точки калибровки: пары «отсчёт АЦП - температура» должны
- * монотонно расти, иначе перевод АЦП в градусы даст ерунду (а регулятор
- * будет держать неверную температуру). */
+/* Шаг подбора уровня АЦП: при удержании кнопки растёт, чтобы быстро
+ * добраться до нужной области, а вблизи цели оставался точным (2). */
+static int16_t adcStep(ButtonId_t id) {
+    uint16_t r = buttons.repeatCount(id);
+    return (r > 40) ? 24 : ((r > 14) ? 8 : 2);
+}
+
+/* Сохранение точки калибровки. Температура точки фиксирована (250/300/350),
+ * пользователь подобрал уровень АЦП. Уровни обязаны расти вместе с температурой:
+ * иначе перевод АЦП в градусы даст ерунду, а регулятор будет держать неверную
+ * температуру. */
 bool Menu::storeCalibrationPoint() {
-    uint16_t a[3];
-    int16_t  t[3];
-    uint8_t  n = 0;
+    static char hint[96];     // кириллица - по 2 байта на символ
+    uint16_t adc[3];
+    bool have[3];
     for (uint8_t i = 0; i < 3; i++) {
-        if (i == calPointIndex) continue;
-        if (!(settings.data.calMask & (1 << i))) continue;
-        a[n] = settings.data.calADC[i];
-        t[n] = settings.data.calTemp[i];
-        n++;
+        have[i] = (settings.data.calMask & (1 << i)) != 0;
+        adc[i] = settings.data.calADC[i];
     }
-    a[n] = adcTempRaw;
-    t[n] = editCalTemp;
-    n++;
-    for (uint8_t i = 1; i < n; i++) {                 // сортировка по АЦП
-        uint16_t ka = a[i]; int16_t kt = t[i];
-        int8_t j = i - 1;
-        while (j >= 0 && a[j] > ka) { a[j + 1] = a[j]; t[j + 1] = t[j]; j--; }
-        a[j + 1] = ka; t[j + 1] = kt;
-    }
-    for (uint8_t i = 1; i < n; i++) {
-        if (a[i] < a[i - 1] + 5) {
-            showToast("ТОЧКА ЗАНЯТА|НУЖНА ДРУГАЯ ТЕМПЕРАТУРА");
-            return false;
-        }
-        if (t[i] < t[i - 1] + 5) {
-            showToast("ОШИБКА ТОЧКИ|ПРОВЕРЬТЕ ЗАМЕР ЖАЛА");
-            return false;
+    have[calPointIndex] = true;
+    adc[calPointIndex] = editCalAdc;
+
+    for (uint8_t i = 0; i < 3; i++) {
+        for (uint8_t j = i + 1; j < 3; j++) {
+            if (!have[i] || !have[j]) continue;
+            if (adc[j] < adc[i] + 5) {                        // у более горячей точки АЦП должен быть выше
+                bool editedHot = (calPointIndex == j);
+                snprintf(hint, sizeof(hint), "ОШИБКА ТОЧКИ|АЦП %s ТОЧКИ %d",
+                         editedHot ? "ВЫШЕ" : "НИЖЕ",
+                         (int)CAL_TEMPS[editedHot ? i : j]);
+                showToast(hint);
+                return false;
+            }
         }
     }
-    settings.data.calTemp[calPointIndex] = editCalTemp;
-    settings.data.calADC[calPointIndex]  = adcTempRaw;
+    settings.data.calTemp[calPointIndex] = CAL_TEMPS[calPointIndex];
+    settings.data.calADC[calPointIndex]  = editCalAdc;
     settings.data.calMask |= (1 << calPointIndex);
     settings.save();
     return true;
@@ -443,12 +451,15 @@ void Menu::handleButtons() {
                     menuCursor = SI_CALIB;
                 } else {
                     go(SCREEN_CAL_POINT, true);
-                    if (settings.data.calMask & (1 << calPointIndex)) {
-                        editCalTemp = settings.data.calTemp[calPointIndex];
-                    } else {
-                        int t = ((int)currentTemp + 5) / 10 * 10;
-                        editCalTemp = (t < 20) ? 100 : t;
-                    }
+                    // Старт: сохранённый уровень или оценка по текущей калибровке.
+                    int start = (settings.data.calMask & (1 << calPointIndex))
+                                    ? (int)settings.data.calADC[calPointIndex]
+                                    : (int)temperatureToAdc((float)CAL_TEMPS[calPointIndex]);
+                    if (start < CAL_ADC_MIN) start = CAL_ADC_MIN;
+                    if (start > CAL_ADC_MAX) start = CAL_ADC_MAX;
+                    editCalAdc = (uint16_t)start;
+                    lastInputMs = millis();
+                    calStableMs = 0;
                 }
                 beep();
             }
@@ -461,12 +472,12 @@ void Menu::handleButtons() {
 
         case SCREEN_CAL_POINT:
             if (upGo) {
-                editCalTemp += stepFor(BTN_ID_UP, 5);
-                if (editCalTemp > 500) editCalTemp = 500;
+                int v = (int)editCalAdc + adcStep(BTN_ID_UP);
+                editCalAdc = (uint16_t)(v > CAL_ADC_MAX ? CAL_ADC_MAX : v);
             }
             if (dnGo) {
-                editCalTemp -= stepFor(BTN_ID_DOWN, 5);
-                if (editCalTemp < 20) editCalTemp = 20;
+                int v = (int)editCalAdc - adcStep(BTN_ID_DOWN);
+                editCalAdc = (uint16_t)(v < CAL_ADC_MIN ? CAL_ADC_MIN : v);
             }
             if (en == BTN_EVENT_PRESS) {
                 if (storeCalibrationPoint()) {
@@ -524,7 +535,25 @@ void Menu::handleButtons() {
 
 void Menu::update() {
     uint32_t now = millis();
+    if (buttons.isPressed(BTN_ID_UP) || buttons.isPressed(BTN_ID_DOWN) ||
+        buttons.isPressed(BTN_ID_ENTER)) {
+        lastInputMs = now;
+    }
     handleButtons();
+
+    // Калибровка: «вышли на уровень» и защита от забытого включённого нагрева.
+    if (currentScreen == SCREEN_CAL_POINT) {
+        int diff = (int)adcTempRaw - (int)editCalAdc;
+        if (diff < 0) diff = -diff;
+        if (diff <= CAL_ADC_STABLE) { if (!calStableMs) calStableMs = now; }
+        else                        calStableMs = 0;
+        if (now - lastInputMs > CAL_TIMEOUT_MS) {
+            go(SCREEN_CALIBRATION, false);
+            showToast("ПРЕРВАНО|НЕТ НАЖАТИЙ 2 МИНУТЫ");
+        }
+    } else {
+        calStableMs = 0;
+    }
 
     if (currentScreen == SCREEN_SPLASH && now - splashStartMs >= 1600) {
         go(SCREEN_MAIN, true);
@@ -652,7 +681,7 @@ void Menu::draw() {
 void Menu::drawToast() {
     if (!toastText || millis() >= toastUntilMs) { toastText = nullptr; return; }
     auto &u8 = display.getU8g2();
-    char title[40], hint[40];
+    char title[64], hint[64];
     const char *bar = strchr(toastText, '|');
     size_t tl = bar ? (size_t)(bar - toastText) : strlen(toastText);
     if (tl >= sizeof(title)) tl = sizeof(title) - 1;
@@ -833,9 +862,10 @@ void Menu::drawList(uint8_t listId, const ListRow *rows, uint8_t total,
         else                          zoneX = row.chevron ? 110 : 118;
         const int avail = zoneX - 16 - (row.chevron || hasValue || row.kind == LIST_TOGGLE ? 4 : 2);
         u8.setFont(font);
-        int labelW = u8.getUTF8Width(row.label);
+        int labelW = valueTextWidth(row.label, font, u8);
         if (labelW <= avail) {
-            drawText(u8, 16, y + 14, row.label, font, fg);
+            if (strstr(row.label, "°")) drawValueTextR(u8, 16 + labelW, y + 14, row.label, font, fg);
+            else                        drawText(u8, 16, y + 14, row.label, font, fg);
         } else if (i == cursor) {
             int off = marqueeOffset(labelW - avail, now);
             int cy0 = y < 0 ? 0 : y;
@@ -972,8 +1002,9 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
 
     RollState &rollRef = roll ? *roll : rollEdit;
     // Поле из трёх разрядов: правый край 64, выравнивание внутри — в drawBigNumber.
-    drawBigNumber(u8, rollRef.to, 30, 11, rollRef.from,
-                  rollProgress(rollRef, now), 1);
+    const bool wide = (currentScreen == SCREEN_CAL_POINT);   // уровень АЦП: до 4 цифр
+    drawBigNumber(u8, rollRef.to, wide ? 16 : 30, 11, rollRef.from,
+                  rollProgress(rollRef, now), 1, 1, wide ? 4 : 3);
 
     if (unit[0] == 'C' && unit[1] == '\0') {
         drawDegreeC(u8, 68, 13, 1);
@@ -985,7 +1016,7 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     }
 
     const char *lab = labelRight ? labelRight : label;
-    drawTextR(u8, UI_RIGHT, 10, lab, u8g2_font_7x13_t_cyrillic, 1);
+    drawValueTextR(u8, UI_RIGHT, 10, lab, u8g2_font_7x13_t_cyrillic, 1);
 
     // Полоса значения: заполнение слева, пустой остаток — только рамка.
     const int bx = 80, by = 15, bw = UI_RIGHT - bx;
@@ -1012,9 +1043,17 @@ void Menu::drawEditor(const Bitmap &icon, const char *label, int value,
     if (roll) {
         hint = "ВВОД: ГОТОВО";
     } else if (currentScreen == SCREEN_CAL_POINT) {
-        static const char *cal[3] = {"ЗАМЕРЬТЕ ЖАЛО ПРИБОРОМ", "ВВОД: СОХРАНИТЬ",
-                                     "УДЕРЖИ ВВОД: ОТМЕНА"};
-        hint = cal[ph % 3];
+        static char calHint[32];
+        bool stable = calStableMs && (now - calStableMs) >= 2500;
+        switch (ph % 4) {
+            case 0:  hint = stable ? "СВЕРЬТЕ С ТЕРМОМЕТРОМ" : "ЖДИТЕ: ЖАЛО НАГРЕВАЕТСЯ"; break;
+            case 1:
+                snprintf(calHint, sizeof(calHint), "СЕЙЧАС АЦП %d", (int)adcTempRaw);
+                hint = calHint;
+                break;
+            case 2:  hint = "ВВОД: СОХРАНИТЬ"; break;
+            default: hint = "УДЕРЖИ ВВОД: ОТМЕНА"; break;
+        }
     } else {
         static const char *std[2] = {"ВВОД: СОХРАНИТЬ", "УДЕРЖИ ВВОД: ОТМЕНА"};
         hint = std[ph % 2];
@@ -1055,18 +1094,20 @@ void Menu::drawSleepEditScreen() {
 
 void Menu::drawCalibrationScreen() {
     if (currentScreen == SCREEN_CAL_POINT) {
-        char lab[24];
-        snprintf(lab, sizeof(lab), "ТОЧКА %d  %d", calPointIndex + 1, (int)adcTempRaw);
-        drawEditor(ic_target, "", editCalTemp, "", 20, 500, lab);
+        char lab[12];
+        snprintf(lab, sizeof(lab), "%d°", (int)CAL_TEMPS[calPointIndex]);
+        drawEditor(ic_target, "", editCalAdc, "", CAL_ADC_MIN, CAL_ADC_MAX, lab);
         return;
     }
 
-    char vals[3][16];
-    char labs[3][16];
+    // Три фиксированные температуры; справа - уровень АЦП, который подобрал
+    // пользователь ("--" - точка ещё не откалибрована).
+    char labs[3][8];
+    char vals[3][12];
     for (uint8_t i = 0; i < 3; i++) {
-        snprintf(labs[i], sizeof(labs[i]), "ТОЧКА%d", i + 1);
+        snprintf(labs[i], sizeof(labs[i]), "%d°", (int)CAL_TEMPS[i]);
         if (settings.data.calMask & (1 << i)) {
-            snprintf(vals[i], sizeof(vals[i]), "%d°", (int)settings.data.calTemp[i]);
+            snprintf(vals[i], sizeof(vals[i]), "%d", (int)settings.data.calADC[i]);
         } else {
             snprintf(vals[i], sizeof(vals[i]), "--");
         }

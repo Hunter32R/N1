@@ -62,8 +62,10 @@ void drawTextSplit(U8G2 &u8, int x, int ybase, const char *s,
 // снизу вверх, уменьшение — вверх вниз), каждый разряд обрезан
 // по высоте глифа (15 px). value<0 — прочерки «---».
 // Возвращает x за последним разрядом.
+// fieldDigits - сколько разрядов в поле (3 для температуры, 4 для уровня АЦП).
 int drawBigNumber(U8G2 &u8, int value, int x, int y,
-                  int oldValue, float prog, uint8_t color, int scale = 1);
+                  int oldValue, float prog, uint8_t color, int scale = 1,
+                  int fieldDigits = 3);
 
 // Символ «°C»: ромб-градус + буква C шрифтом 7x13, низ буквы
 // на базовой линии y+13.

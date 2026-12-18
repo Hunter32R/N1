@@ -1,6 +1,6 @@
 #pragma once
 
-#define FW_VERSION      "1.8.0"
+#define FW_VERSION      "1.9.0"
 #define FW_DATE         __DATE__
 
 // === PID регулятор (выход 0..999 = скважность ШИМ) ===
@@ -26,12 +26,20 @@
 #define OFF_TIMEOUT_DEFAULT     600
 
 // === Калибровка (3 точки: ADC -> температура) ===
-#define CAL_POINT1_ADC  100
-#define CAL_POINT1_TEMP 100
-#define CAL_POINT2_ADC  400
-#define CAL_POINT2_TEMP 250
-#define CAL_POINT3_ADC  800
-#define CAL_POINT3_TEMP 400
+// Калибровка по трём ФИКСИРОВАННЫМ температурам. Пользователь для каждой
+// подбирает уровень АЦП: прошивка держит жало на этом уровне, а человек
+// поднимает/опускает его, пока образцовый термометр не покажет нужные градусы.
+// Значения АЦП ниже - примерные, нужны только пока калибровка не выполнена.
+#define CAL_POINT1_TEMP 250
+#define CAL_POINT2_TEMP 300
+#define CAL_POINT3_TEMP 350
+#define CAL_POINT1_ADC  400
+#define CAL_POINT2_ADC  560
+#define CAL_POINT3_ADC  680
+#define CAL_ADC_MIN     100
+#define CAL_ADC_MAX     (SENSOR_OPEN_ADC - 150)   // выше - близко к обрыву датчика
+#define CAL_ADC_STABLE  4                          // |АЦП - цель| не больше: «вышли на уровень»
+#define CAL_TIMEOUT_MS  120000UL                   // нет нажатий - калибровка прерывается, нагрев выключается
 
 // === Тайминги ===
 #define HEATER_PWM_FREQ     15000

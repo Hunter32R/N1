@@ -67,6 +67,10 @@ public:
     void setReached(bool r) { reached = r; }
     MenuCmd takeCommand() { MenuCmd c = pendingCmd; pendingCmd = CMD_NONE; return c; }
     bool isMainScreen() const { return currentScreen == SCREEN_MAIN; }
+    // Калибровка: пока открыт редактор точки, регулятор держит уровень АЦП
+    // calibrationTargetAdc() (независимо от состояния нагрева).
+    bool isCalibrating() const { return currentScreen == SCREEN_CAL_POINT; }
+    uint16_t calibrationTargetAdc() const { return editCalAdc; }
 
 private:
     void drawSplash();
@@ -115,7 +119,9 @@ private:
     int16_t editSleepTemp;
     uint16_t editSleepTimeout;
     uint16_t editOffTimeout;
-    int16_t editCalTemp;
+    uint16_t editCalAdc;      // уровень АЦП, который подбирает пользователь
+    uint32_t lastInputMs;     // последнее нажатие любой кнопки
+    uint32_t calStableMs;     // с какого момента АЦП держится на цели (0 - не держится)
     uint8_t editBrightness;
     uint8_t sleepField;
     int16_t editSleepValue;

@@ -55,11 +55,13 @@ uint32_t lastVibroActiveMs = 0;   // момент последнего акти�
  * реальному АЦП (calMask). Пока таких меньше двух, работают значения
  * по умолчанию из config.h. Две точки - прямая, три - ломаная.
  */
-float adcToTemperature(uint16_t adc) {
-    uint16_t a[3];
-    int16_t  t[3];
-    uint8_t  n = 0;
-
+/*
+ * Калибровочные точки «АЦП - температура», отсортированные по АЦП.
+ * Берутся только откалиброванные (calMask); пока их меньше двух - значения
+ * по умолчанию из config.h. Возвращает число точек (2 или 3).
+ */
+static uint8_t collectCalPoints(uint16_t a[3], int16_t t[3]) {
+    uint8_t n = 0;
     for (uint8_t i = 0; i < 3; i++) {
         if (settings.data.calMask & (1 << i)) {
             a[n] = settings.data.calADC[i];
@@ -73,14 +75,19 @@ float adcToTemperature(uint16_t adc) {
         a[2] = CAL_POINT3_ADC; t[2] = CAL_POINT3_TEMP;
         n = 3;
     }
-
-    // сортировка по АЦП (n <= 3)
-    for (uint8_t i = 1; i < n; i++) {
+    for (uint8_t i = 1; i < n; i++) {                 // сортировка по АЦП (n <= 3)
         uint16_t ka = a[i]; int16_t kt = t[i];
         int8_t j = i - 1;
         while (j >= 0 && a[j] > ka) { a[j + 1] = a[j]; t[j + 1] = t[j]; j--; }
         a[j + 1] = ka; t[j + 1] = kt;
     }
+    return n;
+}
+
+float adcToTemperature(uint16_t adc) {
+    uint16_t a[3];
+    int16_t  t[3];
+    uint8_t  n = collectCalPoints(a, t);
 
     uint8_t sgm = (n == 3 && adc > a[1]) ? 1 : 0;
     float da = (float)a[sgm + 1] - (float)a[sgm];
@@ -92,6 +99,69 @@ float adcToTemperature(uint16_t adc) {
     if (r > 700.0f)  r = 700.0f;
     return r;
 }
+
+/* Обратное преобразование: какой отсчёт АЦП соответствует температуре
+ * по текущей калибровке (стартовое значение при подборе уровня). */
+uint16_t temperatureToAdc(float temp) {
+    uint16_t a[3];
+    int16_t  t[3];
+    uint8_t  n = collectCalPoints(a, t);
+
+    uint8_t sgm = (n == 3 && temp > (float)t[1]) ? 1 : 0;
+    float dt = (float)t[sgm + 1] - (float)t[sgm];
+    float r;
+    if (dt < 1.0f) r = a[sgm];
+    else           r = a[sgm] + (temp - (float)t[sgm]) * ((float)a[sgm + 1] - (float)a[sgm]) / dt;
+
+    if (r < CAL_ADC_MIN) r = CAL_ADC_MIN;
+    if (r > CAL_ADC_MAX) r = CAL_ADC_MAX;
+    return (uint16_t)(r + 0.5f);
+}
+
+/* Сколько отсчётов АЦП приходится на градус около текущего значения
+ * (нужно, чтобы тот же ПИД работал в единицах АЦП при калибровке). */
+static float adcPerDegree(uint16_t adc) {
+    uint16_t lo = adc > 60 ? adc - 40 : 20;
+    float d = adcToTemperature(lo + 80) - adcToTemperature(lo);
+    if (d < 1.0f) return 3.0f;
+    float k = 80.0f / d;
+    if (k < 0.8f) k = 0.8f;
+    if (k > 15.0f) k = 15.0f;
+    return k;
+}
+
+/* Калибровка старой версии (произвольные температуры точек) переводится в
+ * новую схему: те же градусы, но на фиксированных 250/300/350 °C. Старые точки
+ * (если их было две и больше) пересчитываются в уровни АЦП, так что качество
+ * калибровки сохраняется. */
+static void migrateCalibration() {
+    static const int16_t fixedT[3] = {CAL_POINT1_TEMP, CAL_POINT2_TEMP, CAL_POINT3_TEMP};
+    bool differs = false;
+    for (uint8_t i = 0; i < 3; i++) if (settings.data.calTemp[i] != fixedT[i]) differs = true;
+    if (!differs) return;
+
+    uint8_t oldN = 0;
+    for (uint8_t i = 0; i < 3; i++) if (settings.data.calMask & (1 << i)) oldN++;
+
+    uint16_t newAdc[3];
+    bool ok = (oldN >= 2);
+    if (ok) {
+        for (uint8_t i = 0; i < 3; i++) newAdc[i] = temperatureToAdc((float)fixedT[i]);   // по старой калибровке
+        for (uint8_t i = 1; i < 3; i++) if (newAdc[i] < newAdc[i - 1] + 5) ok = false;
+    }
+    for (uint8_t i = 0; i < 3; i++) settings.data.calTemp[i] = fixedT[i];
+    if (ok) {
+        for (uint8_t i = 0; i < 3; i++) settings.data.calADC[i] = newAdc[i];
+        settings.data.calMask = 7;
+    } else {
+        settings.data.calADC[0] = CAL_POINT1_ADC;
+        settings.data.calADC[1] = CAL_POINT2_ADC;
+        settings.data.calADC[2] = CAL_POINT3_ADC;
+        settings.data.calMask = 0;
+    }
+    settings.save();
+}
+
 
 /*
  * Один цикл измерения. Нагрев на время замера отключается, после паузы
@@ -390,7 +460,17 @@ static void updateFaultCode() {
 void updateHeater(float dt) {
     updateFaultCode();
 
-    bool active = (systemState == STATE_HEATING || systemState == STATE_SLEEP);
+    // Подбор уровня АЦП при калибровке: регулятор держит заданный отсчёт
+    // независимо от состояния нагрева (нагрев при этом включается сам).
+    static bool lastCalMode = false;
+    const bool calMode = menu.isCalibrating();
+    if (calMode != lastCalMode) {
+        pid.reset();
+        noHeatTiming = false;
+        lastCalMode = calMode;
+    }
+
+    bool active = calMode || systemState == STATE_HEATING || systemState == STATE_SLEEP;
     if (!active || faultCode != FAULT_NONE) {
         heater.off();
         pid.reset();
@@ -400,7 +480,15 @@ void updateHeater(float dt) {
         return;
     }
 
-    float output = pid.compute(currentSetpoint(), currentTemp, dt);
+    float output;
+    if (calMode) {
+        // Тот же ПИД, но в единицах АЦП (делим на «отсчётов на градус»).
+        float k = adcPerDegree(adcTempRaw);
+        output = pid.compute((float)menu.calibrationTargetAdc() / k,
+                             (float)adcTempRaw / k, dt);
+    } else {
+        output = pid.compute(currentSetpoint(), currentTemp, dt);
+    }
 
     // «Нагрев не греет»: почти полная мощность долго, а температура не растёт
     // (оборван нагреватель или датчик не чувствует жало). Тогда регулятор
@@ -484,6 +572,7 @@ void setup() {
     digitalWrite(PIN_BUZZER, LOW);
     
     settings.begin();
+    migrateCalibration();
     buttons.begin();
     
     // Датчик вибрации PA15: INPUT_PULLUP (замыкается на GND при вибрации)

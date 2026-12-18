@@ -348,9 +348,11 @@ int drawTextR(U8G2 &u8, int xright, int ybase, const char *s,
 }
 
 int valueTextWidth(const char *s, const uint8_t *font, U8G2 &u8) {
-    char tmp[20];
+    char tmp[64];
     int n = 0;
-    while (s[n] && (unsigned char)s[n] != 0xC2) { tmp[n] = s[n]; n++; }  // обрежем до градуса
+    // обрежем до градуса; границу проверяем: сюда попадают и длинные подписи
+    // (кириллица - по 2 байта на символ), а не только короткие числа
+    while (s[n] && (unsigned char)s[n] != 0xC2 && n < (int)sizeof(tmp) - 1) { tmp[n] = s[n]; n++; }
     tmp[n] = '\0';
     u8.setFont(font);
     int w = u8.getUTF8Width(tmp);
@@ -368,7 +370,7 @@ int drawValueText(U8G2 &u8, int x, int ybase, const char *s,
     const char *deg = strstr(s, "°");
     if (!deg) return drawText(u8, x, ybase, s, font, color);
 
-    char before[16];
+    char before[64];
     size_t blen = (size_t)(deg - s);
     if (blen >= sizeof(before)) blen = sizeof(before) - 1;
     memcpy(before, s, blen);
@@ -433,22 +435,26 @@ static void drawBigDigit(U8G2 &u8, int x, int y, int digit, int dy,
 }
 
 int drawBigNumber(U8G2 &u8, int value, int x, int y,
-                  int oldValue, float prog, uint8_t color, int scale) {
+                  int oldValue, float prog, uint8_t color, int scale,
+                  int fieldDigits) {
     char snew[8], sold[8];
+    if (fieldDigits < 3) fieldDigits = 3;
+    if (fieldDigits > 4) fieldDigits = 4;
+    const int vmax = (fieldDigits == 4) ? 9999 : 999;
     if (value < 0) {
         strcpy(snew, "---");
     } else {
-        if (value > 999) value = 999;
+        if (value > vmax) value = vmax;
         snprintf(snew, sizeof(snew), "%d", value);
     }
     int len = (int)strlen(snew);
     const int pitch = 12 * scale;
-    int x0 = x + (3 - len) * pitch;
+    int x0 = x + (fieldDigits - len) * pitch;
 
     if (oldValue < 0) {
         strcpy(sold, "---");
     } else {
-        int ov = oldValue > 999 ? 999 : oldValue;
+        int ov = oldValue > vmax ? vmax : oldValue;
         snprintf(sold, sizeof(sold), "%d", ov);
     }
     int olen = (int)strlen(sold);
